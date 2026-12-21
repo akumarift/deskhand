@@ -5,15 +5,16 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QTextCursor
-from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
+from PySide6.QtGui import QGuiApplication, QImage, QTextCursor
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout,
                                QWidget)
 
 from . import link, update
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
-from .widgets import CARDS, ON_LINUX, STYLE, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label
+from .widgets import (CARDS, ON_LINUX, STYLE, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label,
+                      picture64)
 
 HERE = "This computer"
 IDLE = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
@@ -183,6 +184,12 @@ class Main(QWidget):
 
         self.input = Input()
         self.input.submit.connect(lambda: self.send())
+        self.input.picture.connect(self._attach)
+        self.attached, self.tps = "", 0
+        self.clip_btn = button("Picture", "", self._attach_file, "Send a picture with your message, to a model that can see. "
+                               "You can also paste one, or drop a file, into the message box.")
+        self.chip = button("", "mini", lambda: self._attach(None), "Click to take the picture off again.")
+        self.chip.hide()
         self.model, self.screen_model, self.mode = QComboBox(), QComboBox(), QComboBox()
         for w, n in ((self.model, "Model"), (self.screen_model, "Model for the screen"), (self.mode, "When to ask you")):
             w.setAccessibleName(n)
@@ -211,9 +218,14 @@ class Main(QWidget):
         send.setSpacing(6)
         send.addWidget(self.go)
         send.addWidget(self.use)
+        send.addWidget(self.clip_btn)
         write = QHBoxLayout()
         write.setSpacing(10)
-        write.addWidget(self.input, 1)
+        typing = QVBoxLayout()
+        typing.setSpacing(4)
+        typing.addWidget(self.chip, 0, Qt.AlignLeft)
+        typing.addWidget(self.input, 1)
+        write.addLayout(typing, 1)
         write.addLayout(send)
         self.composer = QFrame(objectName="composer")
         c = QVBoxLayout(self.composer)
@@ -233,6 +245,7 @@ class Main(QWidget):
         m.addWidget(self.composer)
         self.live = LiveView()
         self.live.hide()
+        self.live.zoom.connect(self._zoom)
         self.split = QSplitter()
         self.split.addWidget(mid)
         self.split.addWidget(self.live)
@@ -570,7 +583,10 @@ class Main(QWidget):
             return
         self._drop_live()
         if it["t"] == "text":                    # name the model where it starts or changes, not every time
-            w = Prose(it["text"], it.get("model", "") if it.get("model") != self.speaker else "")
+            who = it.get("model", "") if it.get("model") != self.speaker else ""
+            if it.get("tps"):
+                who = (who + " · " if who else "") + f"{it['tps']} tokens/s"
+            w = Prose(it["text"], who)
             self.speaker = it.get("model") or self.speaker
         else:
             w = CARDS[it["t"]](it)
@@ -614,7 +630,7 @@ class Main(QWidget):
         text = self.input.toPlainText().strip()
         if not self.link or not self.chat:
             return
-        if not text:
+        if not text and not (self.attached and kind == "chat"):
             if self.state["name"] == "paused" and self._mine():
                 self._answer("resume")
             return
@@ -624,11 +640,16 @@ class Main(QWidget):
         self.warn.hide()
         self.input.clear()
 
+        picture = self.attached if kind == "chat" else ""
+
         def sent(r):
             if r.get("error"):                  # give the words back rather than losing them
                 self.input.setPlainText(text)
                 self.input.moveCursor(QTextCursor.End)
-        self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind)
+            elif picture:
+                self._attach(None)
+        self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind,
+                 **({"picture": picture} if picture else {}))
 
     def _answer(self, kind):
         self.allow.hide()
@@ -645,6 +666,7 @@ class Main(QWidget):
             if e["item"]["t"] == "step" and e["item"]["status"] == "waiting":
                 self.panel.thought.setText(clip(e["item"]["thought"], 280))
         elif ev == "stream" and mine:
+            self.tps = e.get("tps", 0)
             self._stream(e["text"], e["thought"])
         elif ev == "state":
             if e["name"] == "idle":
@@ -663,7 +685,7 @@ class Main(QWidget):
             self.panel.dock(right=self.panel.geometry().center().x() < mid)
             self.ask("ack", n=e["ack"])
         elif ev == "frame":
-            self.live.frame(e["jpeg"])
+            self.live.frame(e["jpeg"], e.get("mouse"), e.get("who", ""))
             self.ask("frame_ok")
         elif ev == "noscreen":
             self.live.say(e["text"])
@@ -758,8 +780,11 @@ class Main(QWidget):
             text += f", {secs} s"
             if name == "thinking" and secs > 20 and not self.live_row:
                 text += ". The first answer can take a while: the model is being loaded."
-        if name != "idle" and not self._mine():
-            text = f"Another chat is busy. {text}"
+        if name == "thinking" and self.tps and self.live_row:
+            text += f" · {self.tps} tokens/s"
+        others = len([i for i in self.states if i != self.chat.get("id")])
+        if others:
+            text = (text + " · " if text else "") + (f"{others} other chats are working" if others > 1 else "1 other chat is working")
         self.status.setText(text)
         if self.aside:
             self.panel.state.setText("Allow this step?" if name == "waiting" else text)
@@ -769,7 +794,29 @@ class Main(QWidget):
         self.warn.show()
 
     # ---- the live screen ------------------------------------------------------------------
+    def _attach_file(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Picture", "", "Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)")
+        if f:
+            self._attach(QImage(f))
+
+    def _attach(self, image):
+        if image is not None and (not isinstance(image, QImage) or image.isNull()):
+            return self._warn("That file is not a picture I can read.")
+        self.attached = picture64(image) if image is not None else ""
+        self.chip.setText(f"Picture attached ({image.width()} x {image.height()})  ✕" if image is not None else "")
+        self.chip.setVisible(bool(self.attached))
+
+    def _zoom(self):
+        """The live screen takes the whole window, or gives the chat its place back."""
+        self.live.big = not self.live.big
+        w = self.split.width()
+        self.split.widget(0).setVisible(not self.live.big)
+        if not self.live.big:
+            self.split.setSizes([int(w * 0.42), int(w * 0.58)])
+
     def _watch(self, on):
+        if not on and self.live.big:
+            self._zoom()
         self.live.setVisible(on)
         self.watch.setText("Hide screen" if on else "Watch screen")
         if on:
@@ -819,7 +866,7 @@ class Main(QWidget):
         return QGuiApplication.primaryScreen()
 
     def _point(self, e):
-        self.live.point(e["points"], e["size"])
+        self.live.point(e["points"], e["size"], e.get("who", ""))
         if not self.local:
             return
         self.origin = e["origin"]
@@ -828,6 +875,7 @@ class Main(QWidget):
             if i < len(e["points"]):
                 x, y = e["points"][i]
                 r = s.devicePixelRatio()
+                m.name(e.get("who", "") if i == 0 else "")
                 m.move(s.geometry().x() + round(x / r) - m.D // 2, s.geometry().y() + round(y / r) - m.D // 2)
                 m.show()
             else:
@@ -881,6 +929,7 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Deskhand")
+    app.setWindowIcon(app_icon())
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE + arrows())
     win = Main()

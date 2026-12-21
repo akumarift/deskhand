@@ -1,4 +1,5 @@
 """The chat: talk, use tools, get a yes where one is needed, carry on until done."""
+import base64
 import json
 
 from . import shell
@@ -40,12 +41,16 @@ def tokens(text: str) -> int:
 
 def history(items, native, budget) -> list:
     """Turn the saved chat into messages for the model, newest first until the room is used up."""
-    groups, used, tools_seen = [], 0, 0
+    groups, used, tools_seen, pictures = [], 0, 0, 0
     for it in reversed(items):
         t = it["t"]
         if t == "user":
             words = it["text"] if it.get("kind") != "screen" else f"[Job for the screen operator] {it['text']}"
             g = [{"role": "user", "content": words}]
+            if it.get("picture") and pictures < 3:           # the newest few pictures; older ones would crowd the room
+                pictures += 1
+                g[0]["image"] = base64.b64decode(it["picture"])
+                used += 1500
         elif t == "text":
             g = [{"role": "assistant", "content": it["text"]}]
         elif t == "tool" and it["status"] not in ("waiting", "running"):
@@ -78,8 +83,10 @@ def history(items, native, budget) -> list:
             last["content"] = (last["content"] + "\n\n" + m["content"]).strip()
             if m.get("calls"):
                 last["calls"] = m["calls"]
-        elif last and last["role"] == m["role"] == "user":
+        elif last and last["role"] == m["role"] == "user" and not (last.get("image") and m.get("image")):
             last["content"] += "\n\n" + m["content"]
+            if m.get("image"):
+                last["image"] = m["image"]
         else:
             out.append(dict(m))
     return out
@@ -174,7 +181,7 @@ class ChatAgent(Control):
             text, calls = found[0], [found[1:]]
         self.hooks.stream("", "")
         if text.strip():
-            self.hooks.add({"t": "text", "text": text.strip(), "model": self.client.model.label})
+            self.hooks.add({"t": "text", "text": text.strip(), "model": self.client.model.label, "tps": round(r.speed)})
         elif not calls:
             raise ModelError("The model answered with nothing. Send the message again, or try another model.")
         return calls
@@ -274,6 +281,7 @@ class ChatAgent(Control):
                 raise DesktopError(f"{self.screen_client.model.label} cannot see pictures. "
                                    "Choose a screen model that can.")
             self.hooks.screen(True)
+            self.hooks.who = self.screen_client.model.label
             return Agent(task, self.screen_client, self.open_desktop(), self.cfg, self.hooks, parent=self).work()
         except (DesktopError, ModelError) as e:
             return False, str(e)

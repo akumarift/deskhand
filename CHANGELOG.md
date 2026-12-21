@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.0
+- Watch screen: sharper and faster, shows the mouse pointer with the name of the model that holds it, and double-click makes it fill the window.
+- The click marker on the machine itself carries the model's name too.
+- Tokens per second: live while a model writes, and with each finished answer.
+- Pictures: paste, drop or choose a picture to send with a message to a model that can see.
+- An app icon.
+
 ## 0.6.0
 - Several chats can work at the same time; the chat list shows which are working or waiting for you.
 - Round table: let other models join a chat. They answer each other in turn and you can join in.

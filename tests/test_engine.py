@@ -381,3 +381,24 @@ def test_one_model_asks_another(chat):
     asked = seen()[1]
     assert asked["model"] == "arete:27b" and asked["messages"][-1]["content"] == "Is 91 prime?" and "tools" not in asked
     assert "consult with ask_model: " in seen()[0]["messages"][0]["content"]
+
+
+def test_a_picture_goes_with_a_message(chat):
+    import base64, io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGBA", (3000, 1000), (200, 30, 30, 255)).save(buf, "PNG")
+    png = base64.b64encode(buf.getvalue()).decode()
+    assert "could not be read" in chat.ask("send", id=chat.id, text="look", picture="bm90IGEgcGljdHVyZQ==")["error"]
+    chat.ask("set_chat", id=chat.id, change={"model": f"{URL}|tiny-text:1b"})
+    assert "cannot see pictures" in chat.ask("send", id=chat.id, text="look", picture=png)["error"]
+    chat.ask("set_chat", id=chat.id, change={"model": f"{URL}|qwen4-uncensored:latest"})
+    script({"text": "A red picture."}, {"text": "Still red."})
+    assert "error" not in chat.ask("send", id=chat.id, text="", picture=png)
+    chat.state("idle")
+    chat.ask("send", id=chat.id, text="and now?")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    kept = Image.open(io.BytesIO(base64.b64decode(items[0]["picture"])))
+    assert items[0]["text"] == "Look at this picture." and kept.format == "JPEG" and max(kept.size) == 1568
+    assert "tps" in items[1] and [len(m.get("images", [])) for m in seen()[1]["messages"]] == [0, 1, 0, 0]

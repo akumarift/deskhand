@@ -243,7 +243,8 @@ def server():
             if any(isinstance(m["content"], list) for m in body["messages"]):
                 return self._json({"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"}}, 500)
             self.send_response(200); self.end_headers()
-            self.wfile.write(b'data: {"choices": [{"delta": {"content": "hello"}}]}\n\ndata: [DONE]\n\n')
+            self.wfile.write(b'data: {"choices": [{"delta": {"content": "hello"}}]}\n\n'
+                             b'data: {"choices": [{"delta": {}}], "timings": {"predicted_per_second": 111.5}}\n\ndata: [DONE]\n\n')
 
     s = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -288,7 +289,8 @@ def test_clear_message_when_the_model_cannot_see(server, lib):
     lib.add_server(server, "right")
     lib.set_options(f"{server}|slot-b", {"nick": "Qwen 4 uncensored"})
     c = Client(lib.get(f"{server}|slot-b"))
-    assert c.chat([{"role": "user", "content": "hi"}], lambda: False, lambda *a: None).text == "hello"
+    r = c.chat([{"role": "user", "content": "hi"}], lambda: False, lambda *a: None)
+    assert r.text == "hello" and r.speed == 111.5                    # the server's own tokens per second
     with pytest.raises(CannotSee, match="Qwen 4 uncensored cannot see pictures"):
         c.ask("s", "p", b"jpeg", {"type": "object"}, lambda: False, lambda t: None)
     # through the screen agent it ends as one plain sentence, not as a server error

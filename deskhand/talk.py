@@ -96,5 +96,5 @@ class Talk(Control):
             text = text[len(me) + 2:].strip()
         if not text or text.lower().strip(" .") == NOTHING.strip(" ."):
             return False
-        self.hooks.add({"t": "text", "text": text, "model": me})
+        self.hooks.add({"t": "text", "text": text, "model": me, "tps": round(r.speed)})
         return True

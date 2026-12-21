@@ -3,8 +3,9 @@ import base64
 import re
 import sys
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter, QPen, QPixmap, QRegion, QTextDocument
+from PySide6.QtCore import QBuffer, QPointF, QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
+                           QPolygonF, QRegion, QTextDocument)
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .settings import data_dir
@@ -227,6 +228,11 @@ class User(QFrame):
         self.setObjectName("user")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 10)
+        if it.get("picture"):
+            pix, shot = QPixmap(), QLabel()
+            pix.loadFromData(base64.b64decode(it["picture"]))
+            shot.setPixmap(pix.scaled(360, 260, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            lay.addWidget(shot)
         lay.addWidget(label(it["text"], "", True, True))
 
 
@@ -373,58 +379,145 @@ class StepCard(QFrame):
 CARDS = {"user": User, "note": Note, "tool": ToolCard, "step": StepCard}
 
 
+def draw_pointer(p, x, y, who, scale=1.0):
+    """A mouse pointer with a name tag, the way shared documents show who is where."""
+    arrow = QPolygonF([QPointF(x, y), QPointF(x, y + 20 * scale), QPointF(x + 5.5 * scale, y + 15 * scale),
+                       QPointF(x + 13 * scale, y + 15 * scale)])
+    p.setPen(QPen(QColor("white"), 1.6))
+    p.setBrush(QColor(MARK))
+    p.drawPolygon(arrow)
+    if who:
+        draw_tag(p, x + 12 * scale, y + 20 * scale, who)
+
+
+def draw_tag(p, x, y, text):
+    f = QFont(p.font())
+    f.setPointSizeF(9.5)
+    f.setBold(True)
+    p.setFont(f)
+    w = p.fontMetrics().horizontalAdvance(text) + 14
+    box = QRectF(x, y, w, 20)
+    path = QPainterPath()
+    path.addRoundedRect(box, 6, 6)
+    p.fillPath(path, QColor(MARK))
+    p.setPen(QColor("white"))
+    p.drawText(box, Qt.AlignCenter, text)
+
+
 class LiveView(QWidget):
-    """The other machine's screen, with a ring where the model is about to act."""
+    """The other machine's screen, live: where its pointer is, whose hand is on it, and where it is about to act."""
+    zoom = Signal()
 
     def __init__(self):
         super().__init__()
         self.pix, self.points, self.note = QPixmap(), [], "Waiting for the first picture…"
+        self.mouse, self.who, self.big = None, "", False
         self.setMinimumWidth(300)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAccessibleName("Live screen")
+        self.setToolTip("Double-click to make the screen large, and again to bring the chat back.")
 
-    def frame(self, jpeg):
+    def frame(self, jpeg, mouse=None, who=""):
         self.pix.loadFromData(base64.b64decode(jpeg))
+        self.mouse, self.who = mouse, who or self.who if mouse else ""
         self.update()
 
-    def point(self, points, size):
+    def point(self, points, size, who=""):
         self.points = [(x / size[0], y / size[1]) for x, y in points]
+        self.who = who or self.who
         self.update()
 
     def say(self, text):
         self.pix, self.note = QPixmap(), text
         self.update()
 
+    def mouseDoubleClickEvent(self, _):
+        self.zoom.emit()
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), QColor("#DDE5E2"))
+        p.fillRect(self.rect(), QColor("#101917" if not self.pix.isNull() else "#DDE5E2"))
         if self.pix.isNull():
             p.setPen(QColor(MUTED))
             p.drawText(self.rect().adjusted(24, 24, -24, -24), Qt.AlignCenter | Qt.TextWordWrap, self.note)
             return
         size = self.pix.size().scaled(self.size(), Qt.KeepAspectRatio)
-        box = QRectF((self.width() - size.width()) / 2, 0, size.width(), size.height())
+        box = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2, size.width(), size.height())
         p.drawPixmap(box, self.pix, QRectF(self.pix.rect()))
-        p.setPen(QPen(QColor(MARK), 4))
         for x, y in self.points:
-            p.drawEllipse(QPointF(box.x() + x * box.width(), box.y() + y * box.height()), 16, 16)
+            at = QPointF(box.x() + x * box.width(), box.y() + y * box.height())
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(MARK), 4))
+            p.drawEllipse(at, 16, 16)
+        if self.mouse:
+            draw_pointer(p, box.x() + self.mouse[0] * box.width(), box.y() + self.mouse[1] * box.height(), self.who)
+        elif self.points and self.who:
+            draw_tag(p, box.x() + self.points[0][0] * box.width() + 20, box.y() + self.points[0][1] * box.height() + 14, self.who)
 
 
 class Marker(QWidget):
-    """A ring around the spot the model is about to click. The mouse goes straight through it."""
-    D = 64
+    """A ring around the spot the model is about to click, with the model's name. The mouse goes straight through it."""
+    D, W = 64, 260
 
     def __init__(self):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowTransparentForInput
                          | Qt.WindowDoesNotAcceptFocus | Qt.BypassWindowManagerHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setFixedSize(self.D, self.D)
-        self.setMask(QRegion(0, 0, self.D, self.D, QRegion.Ellipse)
-                     - QRegion(7, 7, self.D - 14, self.D - 14, QRegion.Ellipse))
+        self.who, self.tag = "", 0
+        self.setFixedSize(self.W, self.D + 26)
+        self.name("")
+
+    def name(self, who):
+        """The window is a ring, plus a tag under it when we know whose hand this is."""
+        self.who = who
+        f = QFont(self.font())
+        f.setPointSizeF(9.5)
+        f.setBold(True)
+        self.setFont(f)
+        self.tag = min(self.W - self.D // 2, self.fontMetrics().horizontalAdvance(who) + 14) if who else 0
+        ring = (QRegion(0, 0, self.D, self.D, QRegion.Ellipse) - QRegion(7, 7, self.D - 14, self.D - 14, QRegion.Ellipse))
+        self.setMask(ring + QRegion(self.D // 2, self.D + 4, self.tag, 20) if who else ring)
+        self.update()
 
     def paintEvent(self, _):
-        QPainter(self).fillRect(self.rect(), QColor(MARK))
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(MARK))
+        if self.who:
+            p.setPen(QColor("white"))
+            p.drawText(QRectF(self.D // 2, self.D + 4, self.tag, 20), Qt.AlignCenter, self.who)
+
+
+def app_icon() -> QIcon:
+    """Deskhand's mark: a pointer on a dark tile. Drawn here, so there is no picture file to ship or lose."""
+    icon = QIcon()
+    for side in (16, 24, 32, 48, 64, 128, 256):
+        pix = QPixmap(side, side)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        tile = QPainterPath()
+        tile.addRoundedRect(QRectF(0, 0, side, side), side * 0.22, side * 0.22)
+        p.fillPath(tile, QColor(INK))
+        s = side / 64
+        p.setPen(QPen(QColor("white"), max(1.0, 2.2 * s)))
+        p.setBrush(QColor(MARK))
+        p.drawPolygon(QPolygonF([QPointF(20 * s, 12 * s), QPointF(20 * s, 48 * s), QPointF(29 * s, 39 * s),
+                                 QPointF(36 * s, 53 * s), QPointF(42 * s, 50 * s), QPointF(35 * s, 37 * s),
+                                 QPointF(47 * s, 37 * s)]))
+        p.end()
+        icon.addPixmap(pix)
+    return icon
+
+
+def picture64(image: QImage) -> str:
+    """A pasted or chosen picture as text for the engine, shrunk if it is huge."""
+    if max(image.width(), image.height()) > 2200:
+        image = image.scaled(2200, 2200, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    buf = QBuffer()
+    buf.open(QBuffer.WriteOnly)
+    image.convertToFormat(QImage.Format_RGB888).save(buf, "JPEG", 88)
+    return base64.b64encode(bytes(buf.data())).decode()
 
 
 class Panel(QFrame):
@@ -490,7 +583,18 @@ class Panel(QFrame):
 
 class Input(QPlainTextEdit):
     """Enter sends, Shift+Enter starts a new line. Grows with the text."""
-    submit = Signal()
+    submit, picture = Signal(), Signal(object)
+
+    def canInsertFromMimeData(self, source):
+        return source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        if source.hasImage():                    # a pasted or dropped picture goes with the message, not into the text
+            self.picture.emit(source.imageData())
+        elif source.hasUrls() and all(u.isLocalFile() and u.toLocalFile().lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")) for u in source.urls()):
+            self.picture.emit(QImage(source.urls()[0].toLocalFile()))
+        else:
+            super().insertFromMimeData(source)
 
     def __init__(self):
         super().__init__()

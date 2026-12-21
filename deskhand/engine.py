@@ -42,6 +42,18 @@ def jpeg64(img, side, quality):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def own_jpeg(b64: str) -> str:
+    """A picture the owner attached, decoded and written again as a plain JPEG of sensible size."""
+    try:
+        if len(b64) > 16_000_000:
+            raise ValueError
+        img = Image.open(io.BytesIO(base64.b64decode(b64, validate=True)))
+        img.load()
+        return jpeg64(img.convert("RGB"), 1568, 85)
+    except Exception:
+        raise ModelError("That picture could not be read. Use a PNG or JPEG of at most 10 MB.") from None
+
+
 class Chats:
     def __init__(self, folder=None):
         self.dir = folder or data_dir() / "chats"
@@ -106,6 +118,7 @@ class Job(Hooks):
     def __init__(self, engine, chat):
         self.e, self.chat, self.agent, self.on_screen = engine, chat, None, False
         self.cards, self.last_stream = {}, 0.0
+        self.who, self.began, self.before = "", 0.0, 0      # who holds the mouse; when and where this answer began
 
     def add(self, item):
         self.chat["items"].append(item)
@@ -118,12 +131,18 @@ class Job(Hooks):
         self.e.chats.save(self.chat)
 
     def stream(self, text, thought):
-        now = time.monotonic()
+        now, size = time.monotonic(), len(text) + len(thought)
+        if not size or size < self.before:
+            self.began = 0.0                         # a new answer starts
+        elif not self.began:
+            self.began, self.before = now, size
         if text or thought:
             if now - self.last_stream < 0.08:
                 return
         self.last_stream = now
-        self.e.tell({"ev": "stream", "chat": self.chat["id"], "text": text, "thought": thought[-1500:]})
+        took = now - self.began
+        tps = round((size - self.before) / 4 / took) if self.began and took > 1 else 0     # a running estimate
+        self.e.tell({"ev": "stream", "chat": self.chat["id"], "text": text, "thought": thought[-1500:], "tps": tps})
 
     def partial(self, thought):
         self.stream("", thought)
@@ -164,7 +183,7 @@ class Job(Hooks):
 
     def point(self, points):
         d = self.e.desktop
-        self.e.tell_and_wait({"ev": "point", "points": [list(p) for p in points],
+        self.e.tell_and_wait({"ev": "point", "points": [list(p) for p in points], "who": self.who,
                               "size": list(d.size) if d else [1, 1], "origin": [d.left, d.top] if d else [0, 0]})
         if not points and any(v.local for v in self.e.viewers):
             time.sleep(0.06)                     # let the screen repaint without the marker
@@ -397,15 +416,24 @@ class Engine:
         ready = [v for v in viewers or list(self.viewers) if v.watch and not v.frame_out]
         if not ready:
             return
-        msg = {"ev": "frame", "size": list(img.size), "jpeg": jpeg64(img, 1280, 65)}
+        msg = {"ev": "frame", "size": list(img.size), "jpeg": jpeg64(img, 1600, 72), "mouse": self._mouse(img.size),
+               "who": self.screen_job.who if self.screen_job else ""}
         for v in ready:
             v.frame_out = True
             v.send(msg)
 
+    def _mouse(self, size):
+        """Where the pointer is, as a share of the screen: a screenshot does not show it."""
+        try:
+            x, y = self.desktop.position()
+            return [x / size[0], y / size[1]]
+        except Exception:
+            return None
+
     def _film(self):
         """Live picture: only while somebody watches, and only when something changed."""
         while True:
-            time.sleep(0.4)
+            time.sleep(0.2)
             if on_wayland() or not any(v.watch for v in list(self.viewers)):
                 self.last_frame = None
                 continue
@@ -416,7 +444,7 @@ class Engine:
                 self.tell({"ev": "noscreen", "text": str(e)})
                 time.sleep(4)
                 continue
-            tiny = img.resize((320, 180)).tobytes()
+            tiny = (img.resize((320, 180)).tobytes(), self._mouse(img.size))     # the pointer moving counts as a change
             if tiny != self.last_frame and any(v.watch and not v.frame_out for v in self.viewers):
                 self.last_frame = tiny
                 self.frame(img)
@@ -569,13 +597,23 @@ class Engine:
             self.chats.save(c)
         self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
 
-    def op_send(self, v, id, text, kind="chat", **_):
+    def op_send(self, v, id, text, kind="chat", picture=None, **_):
         c, text = self._chat(id), text.strip()
+        if not text and picture:
+            text = "Look at this picture."
         if not text:
             return
         with self.lock:
             if id in self.jobs:
+                if picture:
+                    raise ModelError("Wait until it has finished before sending a picture.")
                 return self._steer(self.jobs[id], text)
+            if picture:
+                if kind != "chat" or c.get("partners"):
+                    raise ModelError("A picture can go with a normal chat message only.")
+                if self.lib.get(c["model"]).vision is False:
+                    raise ModelError(f"{self.lib.get(c['model']).label} cannot see pictures. Choose a model that can.")
+                picture = own_jpeg(picture)
             if len(self.jobs) >= 8:
                 raise ModelError("Eight chats are working at once. Wait for one to finish, or stop one.")
             model = self.lib.get(c["model"])
@@ -588,7 +626,7 @@ class Engine:
                 job.agent = Agent(text, Client(screen_model), self.screen(), self.cfg, job)
                 if not self.take_screen(job):
                     raise ModelError("Another chat is using the screen right now. Wait for it to finish, or stop it.")
-                job.on_screen = True
+                job.on_screen, job.who = True, screen_model.label
             elif partners := [self.lib.get(p) for p in c.get("partners", []) if p != c["model"]]:
                 job.agent = Talk(c["items"], [Client(m) for m in [model, *partners]], self.cfg, job)
             else:
@@ -598,7 +636,7 @@ class Engine:
             self.jobs[id] = job
         if c["title"] == "New chat":
             c["title"] = " ".join(text.split())[:60]
-        job.add({"t": "user", "text": text, "kind": kind})
+        job.add({"t": "user", "text": text, "kind": kind, **({"picture": picture} if picture else {})})
         self.tell({"ev": "chats", "chats": self.chats.list()})
         self.set_state("starting", "", job)
         job.agent.start()

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 
 import requests
@@ -54,6 +55,7 @@ class Reply:
     text: str = ""
     thought: str = ""
     calls: list = field(default_factory=list)    # [(id, name, args)]
+    speed: float = 0.0                           # tokens per second, measured by the server or estimated
 
 
 def split_thought(text: str) -> tuple:
@@ -94,7 +96,7 @@ class Client:
                 out.put(("error", e))
 
         threading.Thread(target=work, daemon=True).start()
-        raw, thought, calls = "", "", []
+        raw, thought, calls, speed, first = "", "", [], 0.0, 0.0
         try:
             while True:
                 if cancelled():
@@ -103,10 +105,14 @@ class Client:
                     kind, val = out.get(timeout=0.1)
                 except queue.Empty:
                     continue
+                if kind in ("text", "thought") and not first:
+                    first = time.monotonic()
                 if kind == "text":
                     raw += val
                 elif kind == "thought":
                     thought += val
+                elif kind == "speed":
+                    speed = float(val)
                 elif kind == "call":
                     calls.append(val)
                 elif kind == "error":
@@ -115,7 +121,10 @@ class Client:
                     raise ModelError(f"Lost contact with the model server at {self.model.url}. ({type(val).__name__})")
                 inner, text = split_thought(raw)
                 if kind == "end" or (enough and enough(text)):
-                    return Reply(text, thought or inner, calls)
+                    took, wrote = time.monotonic() - first, len(raw) + len(thought)
+                    if not speed and first and took > 0.3 and wrote > 60:
+                        speed = wrote / 4 / took             # no figure from the server: about four letters a token
+                    return Reply(text, thought or inner, calls, speed)
                 on_text(text, thought or inner)
         finally:
             gone.set()
@@ -175,7 +184,7 @@ class Client:
             text = ("The conversation so far:\n\n" + "\n\n".join(f"[{names.get(m['role'], m['role'])}]\n{m['content']}" for m in rest)
                     + "\n\nWrite the assistant's next message, and only that.")
         content = [{"type": "text", "text": text}]
-        for m in rest[-1:]:
+        for m in [m for m in rest if m.get("image")][-3:]:
             if m.get("image"):
                 content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                             "data": base64.b64encode(m["image"]).decode()}})
@@ -263,6 +272,10 @@ class Client:
                 d = json.loads(line)
                 if d.get("error"):
                     raise ModelError(_message(json.dumps(d)))
+                if d.get("eval_count") and d.get("eval_duration"):                   # Ollama's own count
+                    yield "speed", d["eval_count"] / (d["eval_duration"] / 1e9)
+                elif (d.get("timings") or {}).get("predicted_per_second"):           # llama.cpp's
+                    yield "speed", d["timings"]["predicted_per_second"]
                 if self.model.kind == "ollama":
                     msg = d.get("message") or {}
                     for i, c in enumerate(msg.get("tool_calls") or []):

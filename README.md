@@ -32,6 +32,10 @@ Ollama, LM Studio and llama.cpp are found by themselves when they run on their u
 
 Only models that can see pictures can use the screen. The second menu lets a different model do the screen work, so a text-only model can still chat and hand over screen jobs.
 
+**Watching.** "Watch screen" shows the machine's screen live next to the chat, with its mouse pointer and the name of the model that is using it. Double-click the picture to make it fill the window. Each answer shows how fast the model wrote it, in tokens per second.
+
+**Pictures.** Paste or drop a picture into the message box, or use the "Picture" button, to send it with your message to a model that can see.
+
 If clicks land in the wrong place, open Models and change "Click positions". The same place lets you rename a model, say whether it can see pictures, and hide one from the menus (for example an image generator that a server lists as a model).
 
 ## Staying in control
