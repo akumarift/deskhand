@@ -18,6 +18,11 @@ class LinkError(RuntimeError):
     pass
 
 
+def _number(version: str) -> tuple:
+    import re
+    return tuple(int(n) for n in re.findall(r"\d+", str(version))[:3])
+
+
 class Link:
     """Sends requests and hands replies and news to callbacks, always from its own reading thread."""
 
@@ -185,6 +190,10 @@ def open_ssh(m, on_event, owner) -> Link:
                 break
             if chan:
                 chan.close()
+            if version is not None and _number(version) > _number(__version__):
+                # Never push an older Deskhand onto a machine that already has a newer one.
+                raise LinkError(f"{m['host']} runs Deskhand {version}, which is newer than this window ({__version__}). "
+                                "Update this window first: use its Update button, or get the latest release.")
             ask = (f"Deskhand is not on {m['host']} yet. Install it there now?\n\nIt goes into your own user folder "
                    "(~/.local/share/deskhand) and needs no administrator rights." if version is None else
                    f"{m['host']} runs Deskhand {version}, this window is {__version__}. Update the machine?\n\n"

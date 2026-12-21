@@ -402,3 +402,33 @@ def test_a_picture_goes_with_a_message(chat):
     kept = Image.open(io.BytesIO(base64.b64decode(items[0]["picture"])))
     assert items[0]["text"] == "Look at this picture." and kept.format == "JPEG" and max(kept.size) == 1568
     assert "tps" in items[1] and [len(m.get("images", [])) for m in seen()[1]["messages"]] == [0, 1, 0, 0]
+
+
+def test_an_older_window_does_not_downgrade_a_machine(monkeypatch):
+    from deskhand import link
+
+    class Owner:
+        asked = []
+        def progress(self, t): pass
+        def install(self, t): self.asked.append(t); return False
+
+    class Transport:
+        def set_keepalive(self, n): pass
+
+    class Client:
+        def load_system_host_keys(self): pass
+        def set_missing_host_key_policy(self, p): pass
+        def connect(self, **a): pass
+        def get_transport(self): return Transport()
+        def close(self): pass
+
+    import paramiko
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(link, "_bridge", lambda c, m: (None, "99.0.0"))
+    with pytest.raises(link.LinkError, match="newer than this window"):
+        link.open_ssh({"host": "h", "user": "u"}, print, Owner())
+    assert Owner.asked == []
+    monkeypatch.setattr(link, "_bridge", lambda c, m: (None, "0.0.1"))
+    with pytest.raises(link.LinkError, match="Not connected"):
+        link.open_ssh({"host": "h", "user": "u"}, print, Owner())
+    assert "Update the machine?" in Owner.asked[0]

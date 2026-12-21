@@ -1,5 +1,8 @@
 # Changes
 
+## 0.7.1
+- A window that is older than the machine it connects to now asks to be updated itself, instead of offering to put its older version on the machine.
+
 ## 0.7.0
 - Watch screen: sharper and faster, shows the mouse pointer with the name of the model that holds it, and double-click makes it fill the window.
 - The click marker on the machine itself carries the model's name too.
