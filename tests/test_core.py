@@ -397,6 +397,7 @@ def test_update_only_with_a_true_signature(tmp_path, monkeypatch):
     monkeypatch.setattr(update, "_get", lambda url, limit=0: web["api" if "api.github" in url else url])
     monkeypatch.setattr(update, "root", lambda: here)
 
+    monkeypatch.setattr(update, "REPO", "")
     assert update.check() is None and "not connected" in update.can_update()         # no release page: stays quiet
     monkeypatch.setattr(update, "REPO", "someone/deskhand"); monkeypatch.setattr(update, "PUBLIC_KEY", pub)
     info = update.check()
