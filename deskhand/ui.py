@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHB
                                QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout,
                                QWidget)
 
-from . import link, update
+from . import __version__, link, update
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
 from .widgets import (CARDS, ON_LINUX, STYLE, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label,
@@ -83,7 +83,8 @@ class Main(QWidget):
         self.states, self.listed = {}, []           # what each chat is doing; the chats in the list
         self.panel, self.markers = Panel(), [Marker(), Marker()]
         self.setObjectName("main")
-        self.setWindowTitle("Deskhand")
+        self.setWindowTitle(f"Deskhand {__version__}")
+        self.retries = 0                             # automatic tries to get a lost connection back
         area = self.screen().availableGeometry()
         self.resize(min(1360, area.width() - 60), min(860, area.height() - 60))
         self.setMinimumSize(760, 520)
@@ -339,7 +340,15 @@ class Main(QWidget):
                 got = link.open_ssh(m, on_event, Owner(self)) if m else link.open_local(on_event)
             except Exception as e:
                 text = str(e) or type(e).__name__
-                self.post.call.emit(lambda: self.attempt == n and self.show_blank(text, "Try again", self.connect_to))
+
+                def failed():
+                    if self.attempt != n:
+                        return
+                    self.show_blank(text, "Try again", self.connect_to)
+                    if 0 < self.retries < 6 and not m:           # the engine here may still be restarting
+                        self.retries += 1
+                        QTimer.singleShot(1500 * self.retries, lambda: self.attempt == n and self.connect_to())
+                self.post.call.emit(failed)
                 return
             self.post.call.emit(lambda: self._connected(got, m) if self.attempt == n else got.close())
         threading.Thread(target=work, daemon=True).start()
@@ -352,6 +361,7 @@ class Main(QWidget):
         self.ask("hello", self._welcome, local=self.local)
 
     def _welcome(self, r):
+        QTimer.singleShot(20000, lambda: setattr(self, "retries", 0) if self.link else None)   # it held: start counting anew
         self.settings, self.guest = r["settings"], r.get("guest", "")
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
         self.states = {s["chat"]: s for s in r.get("states", []) if s["name"] != "idle"}
@@ -712,9 +722,18 @@ class Main(QWidget):
         elif ev == "error":
             self._warn(e["text"])
         elif ev == "lost":
+            # The engine restarts when Deskhand is updated on that machine, and networks hiccup: come back by itself.
+            m = self.machine.currentData()
+            quiet = not isinstance(m, dict) or bool(m.get("key") or m.get("invite"))     # no password to ask for again
             self._drop_link()
-            self.show_blank(f"The connection to {self.where} was lost.\nWork there waits until you are back.",
-                            "Connect again", self.connect_to)
+            if quiet and self.retries < 6:
+                self.retries += 1
+                n = self.attempt
+                self.show_blank(f"The connection to {self.where} was lost. Connecting again…")
+                QTimer.singleShot(1200 * self.retries, lambda: self.attempt == n and self.connect_to())
+            else:
+                self.show_blank(f"The connection to {self.where} was lost.\nWork there waits until you are back.",
+                                "Connect again", self.connect_to)
 
     def _stream(self, text, thought):
         if self.aside:

@@ -1,5 +1,9 @@
 # Changes
 
+## 0.7.2
+- A window that loses its connection (for example because Deskhand was updated on the machine) connects again by itself.
+- The window title shows the version.
+
 ## 0.7.1
 - A window that is older than the machine it connects to now asks to be updated itself, instead of offering to put its older version on the machine.
 
