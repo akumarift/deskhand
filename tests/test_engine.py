@@ -306,3 +306,78 @@ def test_invitation_text():
     for bad in ("hello", "deskhand-invite:AAAA", text[:-20]):
         with pytest.raises(LinkError):
             read_invite(bad)
+
+
+# ---- several chats at once, round tables, asking another model -----------------------------------
+
+def test_two_chats_work_at_the_same_time(chat):
+    chat.ask("settings", change={"mode": "ask_never"})
+    b = chat.ask("new_chat")["chat"]["id"]
+    chat.ask("set_chat", id=b, change={"folder": str(chat.dir), "model": f"{URL}|qwen4-uncensored:latest"})
+    script({"call": ["run_command", {"command": "sleep 2; echo first > one.txt"}]}, {"text": "B is done."}, {"text": "A is done."})
+    chat.ask("send", id=chat.id, text="slow job")
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "acting" and e["chat"] == chat.id)
+    assert "error" not in chat.ask("send", id=b, text="quick question")           # no more "another chat is working"
+    done = chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == b)
+    assert not (chat.dir / "one.txt").exists()                                   # B finished while A was still at it
+    w = Win()
+    assert [s["chat"] for s in w.hello["states"]] == [chat.id] and w.hello["busy"]
+    w.link.close()
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == chat.id)
+    assert (chat.dir / "one.txt").exists()
+    assert chat.ask("open_chat", id=b)["chat"]["items"][-1]["text"] == "B is done."
+    # Stop and Allow are for the chat they name
+    chat.ask("settings", change={"mode": "ask_all"})
+    script({"call": ["run_command", {"command": "touch a-ran"}]}, {"call": ["run_command", {"command": "touch b-ran"}]}, {"text": "ok"})
+    chat.ask("send", id=chat.id, text="go")
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "waiting" and e["chat"] == chat.id)
+    chat.ask("send", id=b, text="go")
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "waiting" and e["chat"] == b)
+    chat.ask("stop", id=b)
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == b)
+    chat.ask("answer", kind="allow", id=chat.id)
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == chat.id)
+    assert (chat.dir / "a-ran").exists() and not (chat.dir / "b-ran").exists()
+
+
+def test_round_table(chat):
+    QWEN, ARETE = f"{URL}|qwen4-uncensored:latest", f"{URL}|arete:27b"
+    chat.ask("settings", change={"talk_rounds": 2})
+    chat.ask("set_chat", id=chat.id, change={"partners": [ARETE, QWEN]})          # the chat model is not its own partner
+    assert chat.ask("open_chat", id=chat.id)["chat"]["partners"] == [ARETE]
+    script({"text": "Tea is best."}, {"text": "No: coffee."}, {"text": "[qwen4-uncensored] Tea has less acid."},
+           {"text": "(nothing to add)", "call": ["run_command", {"command": "touch talk-ran"}]})
+    chat.ask("send", id=chat.id, text="tea or coffee?")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    assert [(i["t"], i.get("model", ""), i["text"]) for i in items] == [
+        ("user", "", "tea or coffee?"), ("text", "qwen4-uncensored", "Tea is best."), ("text", "arete 27b", "No: coffee."),
+        ("text", "qwen4-uncensored", "Tea has less acid.")]
+    assert not (chat.dir / "talk-ran").exists() and all("tools" not in s for s in seen())
+    second = seen()[1]
+    assert second["model"] == "arete:27b" and "[qwen4-uncensored] Tea is best." in second["messages"][1]["content"]
+    assert "round table" in second["messages"][0]["content"] and "[Owner] tea or coffee?" in second["messages"][1]["content"]
+    # the owner joins in while they talk; with everybody silent it ends early
+    script({"text": "x" * 600, "slow": .02}, {"text": "Decaf then."}, {"text": "(nothing to add)"}, {"text": "(nothing to add)"})
+    chat.ask("send", id=chat.id, text="again")
+    chat.until(lambda e: e["ev"] == "stream" and e["text"])
+    chat.ask("send", id=chat.id, text="what about decaf?")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    assert [i["text"] for i in items[-2:]] == ["what about decaf?", "Decaf then."] and len(seen()) == 4
+    chat.ask("set_chat", id=chat.id, change={"partners": []})
+
+
+def test_one_model_asks_another(chat):
+    chat.ask("settings", change={"mode": "ask_never"})
+    script({"call": ["ask_model", {"model": "Arete 27b", "question": "Is 91 prime?"}]}, {"text": "No, 7 times 13."},
+           {"call": ["ask_model", {"model": "nobody", "question": "hm"}]}, {"text": "91 is not prime."})
+    chat.ask("send", id=chat.id, text="is 91 prime? get a second opinion")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    tools = [i for i in items if i["t"] == "tool"]
+    assert (tools[0]["status"], tools[0]["result"]) == ("ok", "No, 7 times 13.") and tools[0]["label"].startswith("Ask Arete 27b")
+    assert tools[1]["status"] == "failed" and "arete 27b" in tools[1]["result"]
+    asked = seen()[1]
+    assert asked["model"] == "arete:27b" and asked["messages"][-1]["content"] == "Is 91 prime?" and "tools" not in asked
+    assert "consult with ask_model: " in seen()[0]["messages"][0]["content"]

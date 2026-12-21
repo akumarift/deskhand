@@ -305,6 +305,16 @@ class SettingsDialog(QDialog):
         form.addRow("Step limit per message", self.steps)
         form.addRow("Screenshot size", self.side)
         form.addRow("", label("Larger makes small text readable for the model, but every step takes longer.", "muted"))
+        self.rounds = spin(1, 12, s.get("talk_rounds", 3), 1)
+        form.addRow("Round table: turns per model", self.rounds)
+        self.claude = QCheckBox("Offer Claude Code on this machine as a model")
+        self.claude.setChecked(bool(s.get("claude_cli")))
+        if s.get("claude_found"):
+            form.addRow(self.claude)
+            form.addRow("", label("It uses the Claude Code login of this machine and runs at Anthropic, not here: what a "
+                                  "chat sends it leaves your network and counts against that Claude plan. It gets "
+                                  "no tools of its own; it works through Deskhand's tools and rules like any other "
+                                  "model. Guests never get it.", "muted"))
         self.protected = QPlainTextEdit("\n".join(s.get("protected", [])))
         self.protected.setPlaceholderText("One file or folder per line, for example ~/Documents/tax")
         self.protected.setMinimumHeight(130)
@@ -342,6 +352,7 @@ class SettingsDialog(QDialog):
 
     def value(self):
         return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),
+                "talk_rounds": self.rounds.value(), "claude_cli": self.claude.isChecked(),
                 "protected": [p.strip() for p in self.protected.toPlainText().splitlines() if p.strip()]}
 
 

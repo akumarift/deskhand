@@ -1,3 +1,4 @@
+import os
 import time
 
 import pytest
@@ -428,3 +429,64 @@ def test_update_only_with_a_true_signature(tmp_path, monkeypatch):
     web["api"] = json.dumps({"tag_name": "v0.0.1", "assets": []}).encode()
     (here / ".git").rmdir()
     assert update.check() is None                                                       # nothing newer
+
+
+# ---- the Claude Code command line as a model, round tables ------------------------------------------
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """A stand-in for the `claude` program: says what it was given, in the real program's output format."""
+    exe = tmp_path / "bin" / "claude"
+    exe.parent.mkdir()
+    exe.write_text('''#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+msg = json.loads(sys.stdin.readline())["message"]["content"]
+system = open(a[a.index("--system-prompt-file") + 1]).read()
+said = {"tools": a[a.index("--tools") + 1], "sources": a[a.index("--setting-sources") + 1], "system": system,
+        "text": msg[0]["text"], "images": sum(b["type"] == "image" for b in msg), "cwd_empty": os.listdir(".") == ["system.txt"],
+        "leak": [k for k in os.environ if k.startswith("CLAUDE_CODE_")], "strict": "--strict-mcp-config" in a}
+if "FAIL" in msg[0]["text"]:
+    print(json.dumps({"type": "result", "is_error": True, "result": "usage limit reached"})); sys.exit(1)
+out = json.dumps(said)
+for i in range(0, len(out), 40):
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": out[i:i + 40]}}}), flush=True)
+print(json.dumps({"type": "result", "is_error": False, "result": out}))
+''')
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{exe.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+    return exe
+
+
+def test_claude_code_as_a_model(fake_claude, lib):
+    import json
+    from deskhand.library import CLAUDE
+    from deskhand.model import Client, ModelError
+    assert lib.refresh() == []                                      # found only when the owner switched it on
+    lib.cfg.claude_cli = True
+    m = lib.refresh()[0]
+    assert (m["id"], m["label"], m["cloud"], m["vision"], m["tools"]) == (CLAUDE, "Claude Code", True, True, False)
+    c = Client(lib.get(CLAUDE))
+    assert not c.native_tools                                       # so its tool use goes through Deskhand's own rules
+    said = json.loads(c.chat([{"role": "system", "content": "Be brief."}, {"role": "user", "content": "hi"}],
+                             lambda: False, lambda *a: None).text)
+    assert said == {"tools": "", "sources": "", "system": "Be brief.", "text": "hi", "images": 0, "cwd_empty": True,
+                    "leak": [], "strict": True}
+    said = json.loads(c.chat([{"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
+                              {"role": "user", "content": "look", "image": b"jpeg"}], lambda: False, lambda *a: None).text)
+    assert said["images"] == 1 and "[assistant]\ntwo" in said["text"] and said["text"].endswith("only that.")
+    with pytest.raises(ModelError, match="usage limit reached"):
+        c.chat([{"role": "user", "content": "FAIL"}], lambda: False, lambda *a: None)
+    with pytest.raises(Cancelled):
+        c.chat([{"role": "user", "content": "hi"}], lambda: True, lambda *a: None)
+
+
+def test_round_table_view():
+    from deskhand.talk import view
+    items = [{"t": "user", "text": "Which is better?"}, {"t": "text", "text": "Tea.", "model": "A"}, {"t": "tool", "name": "x"},
+             {"t": "text", "text": "Coffee.", "model": "B"}, {"t": "text", "text": "Still tea.", "model": "A"}]
+    assert view(items, "B", 9000) == [{"role": "user", "content": "[Owner] Which is better?\n\n[A] Tea."},
+                                      {"role": "assistant", "content": "Coffee."}, {"role": "user", "content": "[A] Still tea."}]
+    assert view(items, "A", 9000)[-1] == {"role": "user", "content": "[Owner] (go on)"}        # always ends with a question
+    assert len(view(items, "B", 1)) == 1

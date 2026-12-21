@@ -62,6 +62,8 @@ class Settings(_Stored):
     commands: bool = True         # may the model propose terminal commands at all
     image_side: int = 1280        # longest side of the screenshot sent to the model
     max_steps: int = 60           # per message
+    talk_rounds: int = 3          # how often each model speaks at a round table, per message
+    claude_cli: bool = False      # offer the Claude Code command line on this machine as a model
     settle: float = 1.0           # seconds to wait after a screen action before looking again
     model: str = ""               # last used, offered for new chats
     screen_model: str = ""        # "" = same as the chat model

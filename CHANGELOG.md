@@ -1,5 +1,11 @@
 # Changes
 
+## 0.6.0
+- Several chats can work at the same time; the chat list shows which are working or waiting for you.
+- Round table: let other models join a chat. They answer each other in turn and you can join in.
+- A model can ask another model for a second opinion (ask_model).
+- Claude Code on the machine can be offered as a model (off until you switch it on in Settings). It gets no tools of its own and works through Deskhand's tools and rules.
+
 ## 0.5.0
 - Guests: invite friends and family to chat with the models you choose. They get no files, commands, screen or settings.
 

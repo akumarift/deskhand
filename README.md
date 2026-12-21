@@ -58,6 +58,13 @@ Settings has a list of protected files and folders. It starts with the usual pla
 - A model that uses the mouse and keyboard is told to leave these places alone. Nothing can enforce that for clicks, so watch the screen and use Stop.
 - For files that must be safe whatever happens, keep a backup the machine cannot reach.
 
+## Several chats and several models
+
+- **Several chats at once.** Start a new chat while another is still working. The list marks chats that are working (●) or waiting for you (?). Only one chat at a time can use the screen.
+- **Round table.** The "Round table" button lets other models join a chat. They answer each other in turn, without tools, and you can write in between. Settings sets how many turns each model gets.
+- **Second opinions.** A working model can ask another model a question. If that model runs outside your network, you are asked first.
+- **Claude Code.** If the Claude Code command line is installed on the machine with the models, Settings can offer it as one more model. It runs at Anthropic under that machine's Claude login, so what you send it leaves your network. Inside Deskhand it has no tools of its own: it reads, edits and runs things only through Deskhand, with the same questions and protected places as every other model. Guests never get it.
+
 ## Notes: what the models learn
 
 Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. They read these notes at the start of every chat, which is how Deskhand gets better at working for you. The model itself is not changed.

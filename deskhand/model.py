@@ -1,8 +1,12 @@
 """Talks to one local model: through Ollama, or anything with an OpenAI-style API."""
 import base64
 import json
+import os
 import queue
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass, field
 
@@ -30,7 +34,7 @@ class Model:
     id: str
     name: str                    # what the server calls it
     url: str
-    kind: str                    # "ollama" | "openai"
+    kind: str                    # "ollama" | "openai" | "claude" (the Claude Code command line)
     key: str = ""
     label: str = ""
     size: int = 0
@@ -156,7 +160,72 @@ class Client:
                                            "json_schema": {"name": "step", "strict": True, "schema": schema}}
         return m.url + "/v1/chat/completions", body
 
+    def _stream_claude(self, messages, gone):
+        """One answer from the Claude Code command line on this machine. It gets no tools of its own and
+        none of the owner's Claude Code settings: whatever it wants done goes through Deskhand's tools and rules."""
+        exe = shutil.which("claude")
+        if not exe:
+            raise ModelError("The Claude Code command line (claude) is not installed on this machine.")
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        rest = [m for m in messages if m["role"] != "system"]
+        if len(rest) == 1:
+            text = rest[0]["content"]
+        else:
+            names = {"user": "user", "assistant": "assistant", "tool": "tool result"}
+            text = ("The conversation so far:\n\n" + "\n\n".join(f"[{names.get(m['role'], m['role'])}]\n{m['content']}" for m in rest)
+                    + "\n\nWrite the assistant's next message, and only that.")
+        content = [{"type": "text", "text": text}]
+        for m in rest[-1:]:
+            if m.get("image"):
+                content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                            "data": base64.b64encode(m["image"]).decode()}})
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_"))}
+        with tempfile.TemporaryDirectory() as d:                     # an empty private folder: no project files, no settings
+            with open(os.path.join(d, "system.txt"), "w", encoding="utf-8") as f:
+                f.write(system or "You are a helpful assistant.")
+            cmd = [exe, "-p", "--tools", "", "--system-prompt-file", os.path.join(d, "system.txt"),
+                   "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                   "--include-partial-messages", "--no-session-persistence", "--disable-slash-commands",
+                   "--strict-mcp-config", "--setting-sources", ""]
+            if self.model.name not in ("", "default"):
+                cmd += ["--model", self.model.name]
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=env,
+                                 text=True, encoding="utf-8", errors="replace", start_new_session=True)
+            watch = threading.Thread(target=lambda: (gone.wait(), p.poll() is None and p.kill()), daemon=True)
+            watch.start()
+            try:
+                p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n")
+                p.stdin.close()
+                got, failed = False, ""
+                for line in p.stdout:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("type") == "stream_event":
+                        delta = (ev.get("event") or {}).get("delta") or {}
+                        if delta.get("type") == "text_delta" and delta.get("text"):
+                            got = True
+                            yield "text", delta["text"]
+                        elif delta.get("type") == "thinking_delta" and delta.get("thinking"):
+                            yield "thought", delta["thinking"]
+                    elif ev.get("type") == "result":
+                        if ev.get("is_error"):
+                            failed = str(ev.get("result") or ev.get("subtype") or "unknown error")
+                        elif not got and ev.get("result"):
+                            yield "text", str(ev["result"])
+                if gone.is_set():
+                    return
+                if failed or p.wait(10):
+                    raise ModelError("Claude Code could not answer: " + (failed or p.stderr.read()[-300:].strip() or "it stopped.")[:300])
+            finally:
+                if p.poll() is None:
+                    p.kill()
+
     def _stream(self, messages, schema, tools, limit, gone):
+        if self.model.kind == "claude":
+            yield from self._stream_claude(messages, gone)
+            return
         while True:
             url, body = self._body(messages, schema, tools, limit)
             r = session(self.model.key).post(url, json=body, stream=True, timeout=(5, 1800))

@@ -16,6 +16,7 @@ import requests
 from .model import Cancelled, Model, ModelError, _message, session
 
 OLLAMA = "http://127.0.0.1:11434"
+CLAUDE = "claude-cli|default"
 CANDIDATES = [OLLAMA, "http://127.0.0.1:1234", "http://127.0.0.1:8080"]   # Ollama, LM Studio, llama.cpp
 _FAILS = (requests.RequestException, ValueError, AttributeError, KeyError, TypeError)
 
@@ -64,6 +65,10 @@ class Library:
         with ThreadPoolExecutor(8) as pool:
             found = [m for ms in pool.map(lambda kv: self._probe(*kv), servers.items()) for m in ms]
             list(pool.map(self._learn, found))
+        if self.cfg.claude_cli and shutil.which("claude"):
+            # Not a local model: it runs at Anthropic, through the Claude Code login of this machine's owner.
+            found.append(Model(CLAUDE, "default", "", "claude", label="Claude Code", cloud=True, vision=True, tools=False,
+                               context=120000))
         for m in found:
             self._options(m)
         self.models = {m.id: m for m in found}
@@ -88,7 +93,7 @@ class Library:
 
     def _options(self, m):
         o = self.cfg.models.get(m.id, {})
-        m.label = str(o.get("nick") or short(m.name))
+        m.label = str(o.get("nick") or (m.label if m.kind == "claude" else short(m.name)))
         m.context = max(2048, int(o.get("context") or m.context))
         m.think = bool(o.get("think", m.think))
         m.hidden = bool(o.get("hidden", False))

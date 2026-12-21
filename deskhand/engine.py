@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,9 +22,10 @@ from . import __version__
 from . import guests, shell
 from .agent import Agent, Hooks
 from .chat import ChatAgent
-from .desktop import join_session, on_wayland, open_desktop
+from .desktop import DesktopError, join_session, on_wayland, open_desktop
 from .library import Library, find_gguf
 from .memory import Memory
+from .talk import Talk
 from .model import Cancelled, Client, ModelError
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, Settings, data_dir, write_private
 
@@ -127,6 +129,10 @@ class Job(Hooks):
         self.stream("", thought)
 
     def screen(self, on):
+        if on and not self.e.take_screen(self):
+            raise DesktopError("Another chat is using the screen right now. Wait for it to finish, or stop it.")
+        if not on:
+            self.e.free_screen(self)
         self.on_screen, self.cards = on, {}
 
     def state(self, name, detail=""):
@@ -137,6 +143,7 @@ class Job(Hooks):
             elif detail:
                 self.add({"t": "note", "text": detail, "bad": name == "failed"})
             self.on_screen = False
+            self.e.free_screen(self)
             self.stream("", "")
         elif name == "asking":
             self.add({"t": "text", "text": detail, "model": ""})
@@ -207,6 +214,12 @@ class GuestSide:
     def tell_and_wait(self, msg, limit=0):
         self.tell(msg)
 
+    def take_screen(self, job):
+        return False
+
+    def free_screen(self, job):
+        pass
+
     def set_state(self, name, detail, job):
         with self.lock:
             if name == "idle":
@@ -220,7 +233,7 @@ class GuestSide:
     def _models(self, look=False):
         if look or not self.e.lib.models:
             self.e.lib.refresh()
-        return [m for m in self.e.lib.models.values() if m.guests]
+        return [m for m in self.e.lib.models.values() if m.guests and m.kind != "claude"]   # never the owner's Claude login
 
     def _chat(self, id):
         if id not in self.chats.all:
@@ -319,8 +332,8 @@ class Engine:
         self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
         self.cfg.folder = self.cfg.folder or str(Path.home())
         self.lib, self.lock = Library(self.cfg), threading.RLock()
-        self.viewers, self.job, self.desktop = [], None, None
-        self.now = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
+        self.viewers, self.desktop = [], None
+        self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
         self.quiet_since, self.sides = time.monotonic(), {}
 
@@ -350,14 +363,30 @@ class Engine:
             time.sleep(0.005)
 
     def set_state(self, name, detail, job):
+        id_ = job.chat["id"]
+        now = {"ev": "state", "name": name, "detail": detail, "chat": id_, "screen": job.on_screen}
         with self.lock:
             if name == "idle":
-                self.job = None
+                self.jobs.pop(id_, None)
+                self.states.pop(id_, None)
                 self.quiet_since = time.monotonic()
-            self.now = {"ev": "state", "name": name, "detail": detail, "chat": job.chat["id"], "screen": job.on_screen}
-        self.tell(self.now)
+            else:
+                self.states[id_] = now
+        self.tell(now)
         if name == "idle":
             self.tell({"ev": "chats", "chats": self.chats.list()})
+
+    def take_screen(self, job) -> bool:
+        with self.lock:
+            if self.screen_job in (None, job):
+                self.screen_job = job
+                return True
+            return False
+
+    def free_screen(self, job):
+        with self.lock:
+            if self.screen_job is job:
+                self.screen_job = None
 
     def screen(self):
         if self.desktop is None:
@@ -383,7 +412,7 @@ class Engine:
             try:
                 img = self.screen().capture()
             except Exception as e:
-                self.desktop = None if not self.job else self.desktop
+                self.desktop = None if not self.jobs else self.desktop
                 self.tell({"ev": "noscreen", "text": str(e)})
                 time.sleep(4)
                 continue
@@ -396,25 +425,32 @@ class Engine:
     def op_hello(self, v, local=False, **_):
         v.local = bool(local)
         return {"version": __version__, "host": socket.gethostname(), "settings": self._settings(),
-                "chats": self.chats.list(), "state": self.now, "busy": self.job is not None}
+                "chats": self.chats.list(), "states": list(self.states.values()), "busy": bool(self.jobs),
+                "state": next(iter(self.states.values()), {"ev": "state", "name": "idle", "detail": "", "chat": "",
+                                                           "screen": False})}
 
     def _settings(self):
         c = self.cfg
         return {"mode": c.mode, "commands": c.commands, "image_side": c.image_side, "max_steps": c.max_steps,
                 "model": c.model, "screen_model": c.screen_model, "folder": c.folder,
-                "servers": [s["url"] for s in c.servers], "protected": c.protected, "fenced": shell.fenced()}
+                "servers": [s["url"] for s in c.servers], "protected": c.protected, "fenced": shell.fenced(),
+                "talk_rounds": c.talk_rounds, "claude_cli": c.claude_cli, "claude_found": bool(shutil.which("claude"))}
 
     def op_settings(self, v, change, **_):
-        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps") if k in change}
+        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps", "talk_rounds", "claude_cli")
+              if k in change}
         if "protected" in change:
-            if self.job:
+            if self.jobs:
                 raise ModelError("Change the protected places when no chat is working.")
             ok["protected"] = [str(p).strip() for p in change["protected"] if str(p).strip()][:200]
         if ok.get("mode", ASK_ALL) not in (ASK_ALL, ASK_COMMANDS, ASK_NEVER):
             raise ValueError("Unknown mode")
+        models_change = "claude_cli" in ok and bool(ok["claude_cli"]) != self.cfg.claude_cli
         self.cfg.update(ok)
         self.cfg.save()
         self.tell({"ev": "settings", "settings": self._settings()})
+        if models_change:
+            self.tell({"ev": "models", "models": self.lib.refresh()})
 
     def op_memory(self, v, **_):
         return {"notes": self.memory.texts()}
@@ -510,13 +546,15 @@ class Engine:
         return {"chat": self._chat(id)}
 
     def op_delete_chat(self, v, id, **_):
-        if self.job and self.job.chat["id"] == id:
+        if id in self.jobs:
             raise ModelError("Stop this chat before deleting it.")
         self.chats.delete(id)
         self.tell({"ev": "chats", "chats": self.chats.list()})
 
     def op_set_chat(self, v, id, change, **_):
         c = self._chat(id)
+        if "partners" in change:                  # the other models at this chat's round table
+            c["partners"] = [str(p) for p in change["partners"] if p and p != change.get("model", c["model"])][:4]
         if "folder" in change:
             f = Path(change["folder"]).expanduser()
             if not f.is_dir():
@@ -536,10 +574,10 @@ class Engine:
         if not text:
             return
         with self.lock:
-            if self.job:
-                if self.job.chat is not c:
-                    raise ModelError("Another chat is still working. Stop it or wait for it to finish.")
-                return self._steer(text)
+            if id in self.jobs:
+                return self._steer(self.jobs[id], text)
+            if len(self.jobs) >= 8:
+                raise ModelError("Eight chats are working at once. Wait for one to finish, or stop one.")
             model = self.lib.get(c["model"])
             screen_model = self.lib.get(c["screen_model"]) if c["screen_model"] else model
             job = Job(self, c)
@@ -548,11 +586,16 @@ class Engine:
                     raise ModelError(f"{screen_model.label} cannot see pictures, so it cannot use the screen. "
                                      "Choose a screen model that can.")
                 job.agent = Agent(text, Client(screen_model), self.screen(), self.cfg, job)
+                if not self.take_screen(job):
+                    raise ModelError("Another chat is using the screen right now. Wait for it to finish, or stop it.")
                 job.on_screen = True
+            elif partners := [self.lib.get(p) for p in c.get("partners", []) if p != c["model"]]:
+                job.agent = Talk(c["items"], [Client(m) for m in [model, *partners]], self.cfg, job)
             else:
+                helpers = {m.label: m for m in self.lib.models.values() if not m.hidden and m.id != model.id}
                 job.agent = ChatAgent(c["items"], c["folder"], Client(model), Client(screen_model), self.screen,
-                                      self.cfg, job, memory=self.memory)
-            self.job = job
+                                      self.cfg, job, memory=self.memory, helpers=helpers)
+            self.jobs[id] = job
         if c["title"] == "New chat":
             c["title"] = " ".join(text.split())[:60]
         job.add({"t": "user", "text": text, "kind": kind})
@@ -560,33 +603,38 @@ class Engine:
         self.set_state("starting", "", job)
         job.agent.start()
 
-    def _steer(self, text):
+    def _steer(self, job, text):
         """A message while it works: an answer, a correction, or something to pick up next."""
-        name, a = self.now["name"], self.job.agent
+        name, a = self.states.get(job.chat["id"], {}).get("name"), job.agent
         if name == "waiting":
-            self.job.add({"t": "user", "text": text})
+            job.add({"t": "user", "text": text})
             a.answer("skip", text)
         elif name in ("paused", "asking"):
-            if self.job.on_screen:
-                self.job.add({"t": "user", "text": text})
+            if job.on_screen:
+                job.add({"t": "user", "text": text})
             a.answer("resume", text)
         else:
-            if self.job.on_screen:
-                self.job.add({"t": "user", "text": text})
+            if job.on_screen:
+                job.add({"t": "user", "text": text})
             a.say(text)
 
-    def op_answer(self, v, kind, **_):
-        if self.job and ((kind in ("allow", "skip") and self.now["name"] == "waiting")
-                         or (kind == "resume" and self.now["name"] in ("paused", "asking"))):
-            self.job.agent.answer(kind)
+    def _picked(self, id):
+        """The jobs a button press is meant for: the chat it names, or every one when it names none."""
+        return [j for i, j in list(self.jobs.items()) if id in (None, i)]
 
-    def op_pause(self, v, **_):
-        if self.job:
-            self.job.agent.pause()
+    def op_answer(self, v, kind, id=None, **_):
+        for job in self._picked(id):
+            name = self.states.get(job.chat["id"], {}).get("name")
+            if (kind in ("allow", "skip") and name == "waiting") or (kind == "resume" and name in ("paused", "asking")):
+                job.agent.answer(kind)
 
-    def op_stop(self, v=None, **_):
-        if self.job:
-            self.job.agent.stop()
+    def op_pause(self, v, id=None, **_):
+        for job in self._picked(id):
+            job.agent.pause()
+
+    def op_stop(self, v=None, id=None, **_):
+        for job in self._picked(id):
+            job.agent.stop()
 
     def op_watch(self, v, on, **_):
         v.watch, v.frame_out, self.last_frame = bool(on), False, None
@@ -689,7 +737,7 @@ class Engine:
                 conn, _ = srv.accept()
             except TimeoutError:
                 idle = time.monotonic() - self.quiet_since > 600
-                if idle and not (self.viewers or self.job or self.adding):
+                if idle and not (self.viewers or self.jobs or self.adding):
                     return
                 continue
             conn.setblocking(True)

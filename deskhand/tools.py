@@ -33,6 +33,10 @@ TOOLS = {
     "remember": ("Save one short note for future chats: a lasting preference the owner stated, a correction, or how "
                  "something is done on this computer. Never passwords, keys or other secrets.",
                  _p(note=("string", "one fact in one sentence")), ["note"]),
+    "ask_model": ("Ask another AI model on this computer a question and read its answer: for a second opinion, "
+                  "a check of your work, or something you do not know.",
+                  _p(model=("string", "the model's name"),
+                     question=("string", "the complete question, with everything it needs to know")), ["model", "question"]),
     "forget": ("Delete one of your saved notes.", _p(number=("integer", "the number of the note")), ["number"]),
 }
 READERS = {"list_files", "read_file", "search"}
@@ -106,7 +110,7 @@ def check(name, args) -> dict:
         elif not isinstance(v, str):
             v = json.dumps(v, ensure_ascii=False, indent=2)
         clean[k] = v
-    for k in ("command", "task", "path", "pattern", "note"):
+    for k in ("command", "task", "path", "pattern", "note", "model", "question"):
         if k in need and not clean[k].strip():
             raise ToolError(f'"{k}" must not be empty.')
     return clean
@@ -120,6 +124,8 @@ def label(name, a) -> str:
         return f"Search for “{a.get('pattern', '')}” in {a.get('path') or 'the folder'}"
     if name == "run_command":
         return f"Run: {a.get('command', '')}"
+    if name == "ask_model":
+        return f"Ask {a.get('model', '')}: {a.get('question', '')}"
     if name == "remember":
         return f"Remember: {a.get('note', '')}"
     if name == "forget":

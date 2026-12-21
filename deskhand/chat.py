@@ -88,13 +88,15 @@ def history(items, native, budget) -> list:
 class ChatAgent(Control):
     """hooks: like the screen agent's, plus add(item) -> index, change(index), stream(text, thought)."""
 
-    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest=""):
+    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest="", helpers=None):
         super().__init__()
         self.items, self.client, self.screen_client = items, client, screen_client
         self.open_desktop, self.cfg, self.hooks = open_desktop, cfg, hooks
         self.files = Files(folder, cfg.locked())
         self.memory, self.guest = memory, guest
-        self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command") and (memory is not None or n not in NOTES)]
+        self.helpers = {} if guest else dict(helpers or {})          # name -> model, for ask_model
+        self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command")
+                                       and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")]
 
     def run(self):
         try:
@@ -145,6 +147,8 @@ class ChatAgent(Control):
         while True:
             native = self.client.native_tools
             system = SYSTEM.format(folder=self.files.root, locked=", ".join(map(str, self.files.locked_roots)))
+            if self.helpers:
+                system += "\n- Other models you can consult with ask_model: " + ", ".join(self.helpers) + "."
             if self.guest:
                 system = GUEST.format(name=self.guest)
             elif self.memory is not None:
@@ -214,6 +218,8 @@ class ChatAgent(Control):
                 it["result"] = "Done."
             elif name == "run_command":
                 it["result"] = shell.run(a["command"], self._stop_flag.is_set, self.files.root, locked=self.files.locked_roots)
+            elif name == "ask_model":
+                it["result"] = self._consult(a["model"], a["question"])
             elif name == "remember":
                 it["result"] = self.memory.add(a["note"])
             elif name == "forget":
@@ -231,6 +237,9 @@ class ChatAgent(Control):
         mode = self.cfg.mode
         if mode == ASK_NEVER or name == "use_screen":   # the screen operator asks for each of its own steps
             return False
+        if name == "ask_model":                         # asks when the question would leave this network
+            m = self._helper(a.get("model", ""))
+            return bool(m and m.cloud)
         if name == "run_command" or name in NOTES:      # a note lasts: the owner sees each one before it is kept
             return True
         if name not in READERS and self.files.runs_itself(a.get("path", ".")):
@@ -238,6 +247,26 @@ class ChatAgent(Control):
         if self.files.outside(a.get("path", ".")):
             return True
         return name not in READERS and mode == ASK_ALL
+
+    def _helper(self, name):
+        return next((m for label, m in self.helpers.items() if label.lower() == str(name).strip().lower()), None)
+
+    def _consult(self, name, question) -> str:
+        m = self._helper(name)
+        if m is None:
+            raise ToolError(f'There is no model called "{name}". You can ask: {", ".join(self.helpers)}.')
+        msgs = [{"role": "system", "content": "Another AI assistant, working for the owner of this computer, asks you for "
+                 "help. Answer its question directly and briefly. You have no tools; say so if the answer would need one."},
+                {"role": "user", "content": question}]
+        try:
+            from .model import Client
+            r = Client(m).chat(msgs, self._interrupted, lambda text, thought: self.hooks.stream("", (thought or text)[-1500:]))
+        except Cancelled:
+            self._check()
+            raise
+        except ModelError as e:
+            raise ToolError(f"{m.label} could not answer: {e}") from None
+        return (r.text.strip() or "(no answer)")[:16000]
 
     def _screen(self, task):
         try:

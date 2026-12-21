@@ -16,6 +16,7 @@ from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_mod
 from .widgets import CARDS, ON_LINUX, STYLE, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label
 
 HERE = "This computer"
+IDLE = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
 MODES = [(ASK_ALL, "Ask before every change"), (ASK_COMMANDS, "Ask before commands"), (ASK_NEVER, "Never ask")]
 TIPS = ["Files are changed, commands run and clicks made only after you allow each one.",
         "Files in the working folder and clicks go ahead without asking. Commands still wait for you.",
@@ -78,6 +79,7 @@ class Main(QWidget):
         self.settings, self.models, self.chat, self.state = {}, [], {}, {"name": "idle", "chat": "", "screen": False}
         self.rows, self.speaker, self.live_row, self.models_dialog, self.origin = [], "", None, None, (0, 0)
         self.since, self.aside, self.guest = 0.0, False, ""
+        self.states, self.listed = {}, []           # what each chat is doing; the chats in the list
         self.panel, self.markers = Panel(), [Marker(), Marker()]
         self.setObjectName("main")
         self.setWindowTitle("Deskhand")
@@ -87,8 +89,8 @@ class Main(QWidget):
         self._build()
         self.panel.allow.connect(lambda: self._answer("allow"))
         self.panel.skip.connect(lambda: self._answer("skip"))
-        self.panel.pause.connect(lambda: self.ask("pause"))
-        self.panel.stop.connect(lambda: self.ask("stop"))
+        self.panel.pause.connect(lambda: self.ask("pause", id=self.chat.get("id")))
+        self.panel.stop.connect(lambda: self.ask("stop", id=self.chat.get("id")))
         self.panel.moved.connect(self._track_panel)
         self.clock = QTimer(self, interval=1000, timeout=self._tick)
         self.clock.start()
@@ -172,7 +174,7 @@ class Main(QWidget):
         self.warn.hide()
         self.status = label("", "muted")
         self.allow, self.skip = button("Allow", "allow", lambda: self._answer("allow")), button("Skip", "", lambda: self._answer("skip"))
-        self.go_on, self.stop = button("Continue", "allow", lambda: self._answer("resume")), button("Stop", "stop", lambda: self.ask("stop"))
+        self.go_on, self.stop = button("Continue", "allow", lambda: self._answer("resume")), button("Stop", "stop", lambda: self.ask("stop", id=self.chat.get("id")))
         bar_row = QHBoxLayout()
         bar_row.addWidget(self.status, 1)
         for w in (self.allow, self.skip, self.go_on, self.stop):
@@ -200,7 +202,10 @@ class Main(QWidget):
         tools = QHBoxLayout()
         tools.setSpacing(8)
         tools.addWidget(self.model, 3)
+        self.team = button("Round table", "", self._pick_team,
+                           "Let other models join this chat: they answer each other in turn, and you can join in.")
         tools.addWidget(self.screen_model, 3)
+        tools.addWidget(self.team, 2)
         tools.addWidget(self.mode, 3)
         send = QVBoxLayout()
         send.setSpacing(6)
@@ -299,8 +304,8 @@ class Main(QWidget):
         self.attempt += 1
         if self.link:
             self.link.close()
-        self.link, self.chat, self.models, self.guest = None, {}, [], ""
-        self.state = {"name": "idle", "chat": "", "screen": False}
+        self.link, self.chat, self.models, self.guest, self.states = None, {}, [], "", {}
+        self.state = dict(IDLE)
         self._come_back()
         self._sync()
 
@@ -336,6 +341,7 @@ class Main(QWidget):
     def _welcome(self, r):
         self.settings, self.guest = r["settings"], r.get("guest", "")
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
+        self.states = {s["chat"]: s for s in r.get("states", []) if s["name"] != "idle"}
         self._chat_list(r["chats"])
         self.find_models()
         if r["busy"]:
@@ -388,9 +394,11 @@ class Main(QWidget):
         if ids and c["model"] not in ids:
             c["model"] = ids[0]
             self.ask("set_chat", id=c["id"], change={"model": ids[0]})
+        with_ = [m["label"] for m in self.models if m["id"] in c.get("partners", []) and m["id"] != c["model"]]
+        self.team.setText("With " + ", ".join(with_) if with_ else "Round table")
         self.model.setCurrentIndex(self.model.findData(c["model"]))
         self.screen_model.setCurrentIndex(max(0, self.screen_model.findData(c["screen_model"])))
-        used = [m for m in self.models if m["id"] in (c["model"], c["screen_model"])]
+        used = [m for m in self.models if m["id"] in (c["model"], c["screen_model"], *c.get("partners", []))]
         far = [m["label"] for m in used if m["cloud"]]
         self.warn.setVisible(bool(far))
         if far:
@@ -406,6 +414,23 @@ class Main(QWidget):
             return
         self.chat[key] = v
         self.ask("set_chat", id=self.chat["id"], change={key: v})
+        self._show_models()
+
+    def _pick_team(self):
+        """Tick the models that sit at this chat's round table, next to the chat model."""
+        others = [m for m in menu_models(self.models) if m["id"] != self.chat.get("model")]
+        menu = QMenu(self)
+        if not others:
+            menu.addAction("There is no second model yet. Add one under Models.").setEnabled(False)
+        for m in others:
+            a = menu.addAction(m["label"])
+            a.setCheckable(True)
+            a.setChecked(m["id"] in self.chat.get("partners", []))
+            a.setData(m["id"])
+        if not menu.exec(self.team.mapToGlobal(self.team.rect().topLeft())):
+            return
+        self.chat["partners"] = [a.data() for a in menu.actions() if a.isChecked()]
+        self.ask("set_chat", id=self.chat["id"], change={"partners": self.chat["partners"]})
         self._show_models()
 
     def _choose_mode(self, _):
@@ -480,10 +505,13 @@ class Main(QWidget):
 
     # ---- chats --------------------------------------------------------------------------
     def _chat_list(self, chats):
+        self.listed = chats
         self.chats.clear()
         for c in chats:
-            it = QListWidgetItem(clip(c["title"], 26))
-            it.setToolTip(c["title"])
+            name = self.states.get(c["id"], IDLE)["name"]
+            mark = "" if name == "idle" else "? " if name in ("waiting", "asking") else "● "    # working / wants you
+            it = QListWidgetItem(mark + clip(c["title"], 26 - len(mark)))
+            it.setToolTip(c["title"] + ("" if name == "idle" else "\n" + ("Waiting for you" if mark == "? " else "Working")))
             it.setData(Qt.UserRole, c["id"])
             self.chats.addItem(it)
             if c["id"] == self.chat.get("id"):
@@ -523,7 +551,7 @@ class Main(QWidget):
             self._put(i, it)
         self.show_blank("" if self.chat["items"] else "What shall we work on?")
         self._show_models()
-        self._on_state(self.state)
+        self._on_state(self.states.get(self.chat["id"], IDLE))
         self.input.setFocus()
 
     def _clear_rows(self):
@@ -606,7 +634,7 @@ class Main(QWidget):
         self.allow.hide()
         self.skip.hide()
         self.panel.set_waiting(False)
-        self.ask("answer", kind=kind)
+        self.ask("answer", kind=kind, id=self.chat.get("id"))
 
     # ---- news from the engine ------------------------------------------------------------------
     def _event(self, e):
@@ -619,7 +647,15 @@ class Main(QWidget):
         elif ev == "stream" and mine:
             self._stream(e["text"], e["thought"])
         elif ev == "state":
-            self._on_state(e)
+            if e["name"] == "idle":
+                self.states.pop(e["chat"], None)
+            else:
+                self.states[e["chat"]] = e
+            if mine:
+                self._on_state(e)
+            elif self.local and e["screen"] and e["name"] != "idle" and self.state["name"] == "idle":
+                self.open_chat(e["chat"])            # the screen is being used: show the chat that does it
+            self._chat_list(self.listed)
         elif ev == "point":
             self._point(e)
         elif ev == "dodge":
@@ -702,7 +738,8 @@ class Main(QWidget):
         self.composer.setVisible(up)
         self.folder.setVisible(up and not self.guest)
         self.watch.setVisible(up and not self.guest)
-        for w in (self.use, self.mode, self.screen_model, self.models_btn, self.set_btn):
+        self.team.setEnabled(up and name == "idle")
+        for w in (self.use, self.mode, self.screen_model, self.team, self.models_btn, self.set_btn):
             w.setVisible(not self.guest)             # a guest chats; the rest belongs to the owner of the machine
         self.use.setEnabled(up and name == "idle")
         self.go.setEnabled(up and (name == "idle" or mine))
