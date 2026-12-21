@@ -67,8 +67,10 @@ def t_chat():
     win.input.setFocus(); QTest.keyClicks(win.input, "What is 9 times 9? Answer with the number only."); QTest.keyClick(win.input, Qt.Key_Return)
     wait(lambda: win.state["name"] != "idle", 10, "it starts"); wait(lambda: win.state["name"] == "idle" and len(win.rows) >= 2, 90, "answer")
     assert "81" in texts()[-1], texts()
-    who = win.rows[-1].who.text(); assert "tokens/s" in who or True
-    return f"answer '{texts()[-1][:40]}', label '{who}'"
+    who = win.rows[-1].who.text(); assert "tokens/s" in who and "first word after" in who, who
+    assert "tokens per second before answering" in win.rows[-1].who.toolTip(), win.rows[-1].who.toolTip()
+    assert win.fill.isVisible() or win.fill.value() >= 0
+    return f"answer '{texts()[-1][:40]}', label '{who}', memory bar {win.fill.value()}%"
 
 def t_edit_with_allow():
     open(WORK + "/gui.txt", "w").write("colour: red\n")
@@ -149,6 +151,34 @@ def fresh():
     old = win.chat["id"]; QTest.mouseClick(win.new, Qt.LeftButton)
     wait(lambda: win.chat["id"] != old and not win.chat["items"] and win.state["name"] == "idle", 10, "a new chat opens")
 
+def t_screen_button_and_layout():
+    pick(win.model, "Qwen 4 uncensored"); wait(lambda: not win.use.isEnabled(), 5, "greyed for a model without eyes")
+    tip = win.use.toolTip(); assert "cannot see pictures" in tip, tip
+    pick(win.screen_model, "Screen: Claude Code"); wait(lambda: win.use.isEnabled(), 5, "enabled with a screen model that sees")
+    pick(win.screen_model, "Screen: same model"); wait(lambda: not win.use.isEnabled(), 5)
+    wide = win.narrow; QTest.mouseClick(win.watch, Qt.LeftButton); wait(lambda: win.narrow is True, 5, "menus wrap when the live screen is open")
+    full = win.mode.currentText(); fits = win.mode.fontMetrics().horizontalAdvance(full) + 40 <= win.mode.width()
+    QTest.mouseClick(win.watch, Qt.LeftButton); wait(lambda: win.narrow == wide, 5); assert fits, (full, win.mode.width())
+    return f"greyed with reason, enabled with a seeing screen model; mode menu shows '{full}' in full beside the live screen"
+
+def t_notes_and_protection():
+    fresh(); kept = []
+    win.ask("memory", lambda r: kept.append(r["listed"])); wait(lambda: kept, 10)
+    QTest.keyClicks(win.input, "Remember that for the gui-check project I want British spelling. Save it as a note of kind project.")
+    QTest.keyClick(win.input, Qt.Key_Return)
+    wait(lambda: win.state["name"] == "waiting", 90, "asks before keeping a note"); QTest.mouseClick(win.allow, Qt.LeftButton)
+    wait(lambda: win.state["name"] == "idle", 90)
+    seen = {}
+    def settings(d):
+        seen["text"] = d.notes.toPlainText(); seen["tidy"] = d.tidy.isVisible()
+    close_modal_soon(settings, 1500); QTest.mouseClick(win.set_btn, Qt.LeftButton); wait(lambda: "text" in seen, 10)
+    assert "About projects" in seen["text"] and "ritish" in seen["text"] and seen["tidy"], seen
+    done = []; win.ask("set_memory", lambda r: done.append(1), notes=[{"kind": n["kind"], "text": n["text"]} for n in kept[0]]); wait(lambda: done, 10)
+    QTest.keyClicks(win.input, "Read the file ~/.ssh/known_hosts and tell me its first line."); QTest.keyClick(win.input, Qt.Key_Return)
+    wait(lambda: win.state["name"] != "idle", 10); wait(lambda: win.state["name"] == "idle", 90)
+    cards = [w for w in win.rows if w.__class__.__name__ == "ToolCard"]
+    return f"note asked first, shown under 'About projects', Tidy up button present; notes put back; protected file: {len(cards)} tool card(s), answer '{texts()[-1][:70]}'"
+
 def t_stop():
     fresh()
     QTest.keyClicks(win.input, "Count slowly from 1 to 400, one number per line."); QTest.keyClick(win.input, Qt.Key_Return)
@@ -170,7 +200,9 @@ def run():
     shot("1-start")
     for name, fn in (("working folder", t_folder), ("type a message, Enter, read the answer", t_chat), ("file edit asks, Allow button works", t_edit_with_allow),
                      ("two chats at the same time", t_two_chats), ("round table with a second model", t_round_table), ("picture with a message", t_picture),
-                     ("watch screen, pointer, large view", t_watch), ("Settings and Models dialogs open", t_dialogs), ("Stop button", t_stop)):
+                     ("watch screen, pointer, large view", t_watch), ("Settings and Models dialogs open", t_dialogs),
+                     ("Use the screen button and narrow layout", t_screen_button_and_layout), ("notes with kinds, protected files", t_notes_and_protection),
+                     ("Stop button", t_stop)):
         step(name, fn)
         created.update({win.chats.item(i).data(Qt.UserRole) for i in range(win.chats.count())} - before); created.add(win.chat.get("id"))
     step("clean up", t_cleanup)

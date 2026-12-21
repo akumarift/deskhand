@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.1
+- "Look again" now also re-asks each server what its models can do, so a model that was restarted with a vision file is recognised without restarting Deskhand.
+- A chat model is no longer offered the screen tool when the screen model cannot see.
+
 ## 0.8.0
 - Notes: each chat gets only the notes that fit it (your preferences, plus what matches the subject), not all of them. Notes have a kind (about you, this machine, projects), near-doubles are caught, and notes no chat has needed for a month are marked. A "Tidy up" button lets a model propose a cleaner list for you to approve.
 - Figures: time to the first word and how fast the model read your message, next to tokens per second; estimated speeds are marked with ~. A thin bar shows how full the model's memory for the chat is and warns before old messages are left out.

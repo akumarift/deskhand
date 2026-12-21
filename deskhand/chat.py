@@ -122,7 +122,8 @@ class ChatAgent(Control):
         self.memory, self.guest = memory, guest
         self.helpers = {} if guest else dict(helpers or {})          # name -> model, for ask_model
         self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command")
-                                       and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")]
+                                       and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")
+                                       and (n != "use_screen" or screen_client.model.vision is not False)]
 
     def run(self):
         try:

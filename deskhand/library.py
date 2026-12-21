@@ -71,6 +71,8 @@ class Library:
         return copy.deepcopy(ms)
 
     def refresh(self, fresh=False) -> list:
+        if fresh:
+            self._caps.clear()                       # a server can be restarted with new abilities, such as a vision file
         servers = {u: "" for u in CANDIDATES}
         servers.update({s["url"]: s.get("key", "") for s in self.cfg.servers})
         with ThreadPoolExecutor(8) as pool:
@@ -159,6 +161,9 @@ class Library:
                             caps = (bool(r.json()["modalities"].get("vision")), None, None)
             except _FAILS:
                 pass
+            if caps == (None, None, None):
+                m.vision, m.tools, m.thinks = caps       # no answer (the server may be asleep): ask again next time
+                return
             self._caps[key] = caps
         m.vision, m.tools, m.thinks = self._caps[key]
 
