@@ -77,7 +77,7 @@ class Main(QWidget):
         self.link, self.where, self.local, self.attempt = None, "", False, 0
         self.settings, self.models, self.chat, self.state = {}, [], {}, {"name": "idle", "chat": "", "screen": False}
         self.rows, self.speaker, self.live_row, self.models_dialog, self.origin = [], "", None, None, (0, 0)
-        self.since, self.aside = 0.0, False
+        self.since, self.aside, self.guest = 0.0, False, ""
         self.panel, self.markers = Panel(), [Marker(), Marker()]
         self.setObjectName("main")
         self.setWindowTitle("Deskhand")
@@ -299,7 +299,7 @@ class Main(QWidget):
         self.attempt += 1
         if self.link:
             self.link.close()
-        self.link, self.chat, self.models = None, {}, []
+        self.link, self.chat, self.models, self.guest = None, {}, [], ""
         self.state = {"name": "idle", "chat": "", "screen": False}
         self._come_back()
         self._sync()
@@ -334,7 +334,7 @@ class Main(QWidget):
         self.ask("hello", self._welcome, local=self.local)
 
     def _welcome(self, r):
-        self.settings = r["settings"]
+        self.settings, self.guest = r["settings"], r.get("guest", "")
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
         self._chat_list(r["chats"])
         self.find_models()
@@ -373,7 +373,8 @@ class Main(QWidget):
                 box.addItem(("Screen: " if first else "") + m["label"], m["id"])
                 box.setItemData(box.count() - 1, f"{m['name']}\n{m['url']}", Qt.ToolTipRole)
             box.addItem("Look again", "again") if not first else None
-            box.addItem("Add a model…", "add")
+            if not self.guest:
+                box.addItem("Add a model…", "add")
         self._show_models()
         if self.models_dialog:
             self.models_dialog.fill(self.models)
@@ -590,7 +591,7 @@ class Main(QWidget):
                 self._answer("resume")
             return
         if not self.models:
-            self.open_models(adding=True)
+            self.find_models() if self.guest else self.open_models(adding=True)
             return
         self.warn.hide()
         self.input.clear()
@@ -699,12 +700,15 @@ class Main(QWidget):
                   self.set_btn):
             w.setEnabled(up)
         self.composer.setVisible(up)
-        self.folder.setVisible(up)
-        self.watch.setVisible(up)
+        self.folder.setVisible(up and not self.guest)
+        self.watch.setVisible(up and not self.guest)
+        for w in (self.use, self.mode, self.screen_model, self.models_btn, self.set_btn):
+            w.setVisible(not self.guest)             # a guest chats; the rest belongs to the owner of the machine
         self.use.setEnabled(up and name == "idle")
         self.go.setEnabled(up and (name == "idle" or mine))
         busy = mine and name not in ("idle", "waiting", "paused", "asking")
         self.input.setPlaceholderText(
+            "The owner of this machine has not shared a model with you yet." if up and not self.models and self.guest else
             "No models yet. Press Send to add one." if up and not self.models and self.model.count() else
             "Or say what to do instead" if mine and name == "waiting" else
             "Your answer" if mine and name == "asking" else

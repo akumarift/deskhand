@@ -18,6 +18,7 @@ URL = "http://127.0.0.1:11434"
 def world(tmp_path_factory):
     home = tmp_path_factory.mktemp("dh")
     os.environ["DESKHAND_HOME"] = str(home)
+    os.environ["DESKHAND_AUTHORIZED_KEYS"] = str(home / "authorized_keys")    # never the real one
     fake = subprocess.Popen([sys.executable, str(ROOT / "tests/fake_ollama.py")])
     time.sleep(.6)
     yield home
@@ -200,3 +201,108 @@ def test_notes_need_a_yes_and_reach_the_next_chat(chat):
     chat.state("idle")
     assert not (chat.dir / ".bashrc").exists()
     assert chat.ask("set_memory", notes=[])["notes"] == []
+
+
+# ---- guests --------------------------------------------------------------------------------
+
+class Raw:
+    """A connection the way the guest bridge makes it: the engine hears who it is before anything else."""
+    def __init__(self, first=None):
+        from deskhand.link import Link
+        from deskhand.engine import dial
+        self.news, s = queue.Queue(), dial()
+        if first is not None:
+            s.sendall(json.dumps(first).encode() + b"\n")
+        import socket
+        self.link = Link(s.makefile("r", encoding="utf-8"), s.sendall, lambda: s.shutdown(socket.SHUT_RDWR), self.news.put)
+        self.link.start()
+
+    ask, until = Win.ask, Win.until
+    def state(self, name): return self.until(lambda e: e["ev"] == "state" and e["name"] == name)
+
+
+def test_a_guest_can_chat_and_nothing_else(chat, world):
+    keys = world / "authorized_keys"
+    keys.write_text("ssh-ed25519 AAAAowner me@pc\n")
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    inv = chat.ask("invite_guest", name="Anna B!")["invite"]
+    lines = keys.read_text().splitlines()
+    assert inv["name"] == "anna-b" and "PRIVATE KEY" in inv["key"] and lines[0] == "ssh-ed25519 AAAAowner me@pc"
+    assert lines[1].startswith('command="') and "bridge-guest anna-b\",restrict ssh-ed25519 " in lines[1]
+    assert keys.stat().st_mode & 0o077 == 0 and (world / "authorized_keys.before-deskhand").exists()
+    assert "error" in chat.ask("invite_guest", name="anna b") and "error" in chat.ask("invite_guest", name="!!")
+
+    g = Raw({"op": "guest", "name": "anna-b"})
+    hello = g.ask("hello", local=True)
+    assert hello["guest"] == "anna-b" and hello["chats"] == [] and hello["settings"]["servers"] == []
+    assert g.ask("models")["models"] == []                                  # nothing is shared until the owner says so
+    c = g.ask("new_chat")["chat"]
+    assert "not shared a model" in g.ask("send", id=c["id"], text="hi")["error"]
+    chat.ask("model_options", id=QWEN, options={"guests": True})
+    ms = g.ask("models")["models"]
+    assert [m["id"] for m in ms] == [QWEN] and ms[0]["url"] == "" and "11434" not in json.dumps({**ms[0], "id": ""})
+
+    # everything that belongs to the owner is refused
+    for op, a in (("settings", {"change": {"mode": "ask_never"}}), ("memory", {}), ("set_memory", {"notes": ["x"]}),
+                  ("add", {"how": "server", "url": "http://x"}), ("invite_guest", {"name": "bob"}), ("guests", {}),
+                  ("remove_guest", {"name": "anna-b"}), ("model_options", {"id": QWEN, "options": {}}),
+                  ("find_gguf", {}), ("forget_server", {"url": URL}), ("quit", {}), ("guest", {"name": "x"}),
+                  ("open_chat", {"id": chat.id}), ("send", {"id": c["id"], "text": "go", "kind": "screen"}),
+                  ("set_chat", {"id": c["id"], "change": {"model": f"{URL}|arete:27b"}})):
+        r = g.ask(op, **a) if op != "guest" else g.ask("settings", change={})
+        assert "error" in r, op
+    g.ask("set_chat", id=c["id"], change={"model": QWEN, "folder": "/"})
+    assert "folder" not in g.ask("open_chat", id=c["id"])["chat"] or g.ask("open_chat", id=c["id"])["chat"]["folder"] == ""
+
+    # the chat itself: the model's tool calls do nothing, and the owner's notes and files stay out of it
+    chat.ask("set_memory", notes=["The owner's secret preference"])
+    (chat.dir / "a.txt").write_text("owner file")
+    script({"text": "Hello Anna", "call": ["run_command", {"command": f"touch {chat.dir}/guest-was-here"}]},
+           {"text": '```tool\n{"tool": "read_file", "path": "' + str(chat.dir / "a.txt") + '"}\n```'})
+    assert "error" not in g.ask("send", id=c["id"], text="hi there")
+    g.state("idle")
+    g.ask("send", id=c["id"], text="read it")
+    g.state("idle")
+    items = g.ask("open_chat", id=c["id"])["chat"]["items"]
+    assert [i["t"] for i in items] == ["user", "text", "user", "text"] and not (chat.dir / "guest-was-here").exists()
+    sent = json.dumps(seen())
+    assert "secret preference" not in sent and "guest of the person" in sent and '"tools"' not in sent
+    assert "owner file" not in json.dumps(items)
+
+    # owner and guest do not see each other's chats or news
+    assert [x["title"] for x in g.ask("hello")["chats"]] == ["hi there"]
+    assert all(x["title"] != "hi there" for x in Win().hello["chats"])
+    script({"text": "for the owner only"})
+    chat.ask("send", id=chat.id, text="owner speaking")
+    chat.state("idle")
+    time.sleep(.3)
+    heard = []
+    while not g.news.empty():
+        heard.append(g.news.get())
+    assert "owner" not in json.dumps(heard)
+
+    # a connection that names a guest who is not invited gets nothing, and is not let in as the owner either
+    for first in ({"op": "guest", "name": "mallory"}, {"op": "guest", "name": ""}, {"op": "guest"}):
+        bad = Raw(first)
+        assert "no longer valid" in bad.ask("hello")["error"] and "error" in bad.ask("models") and "error" in bad.ask("memory")
+        bad.link.close()
+
+    # removing the guest takes the key away and closes the door at once
+    chat.ask("remove_guest", name="anna-b")
+    assert keys.read_text() == "ssh-ed25519 AAAAowner me@pc\n"
+    g.until(lambda e: e["ev"] == "lost", 5)
+    late = Raw({"op": "guest", "name": "anna-b"})
+    assert "no longer valid" in late.ask("hello")["error"]
+    late.link.close()
+    chat.ask("set_memory", notes=[])
+    chat.ask("model_options", id=QWEN, options={"guests": False})
+
+
+def test_invitation_text():
+    from deskhand.link import LinkError, read_invite, write_invite
+    text = write_invite({"name": "anna", "user": "owner", "key": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", "hostkey": "ssh-ed25519 AAAA"}, "10.0.0.5", 2222)
+    m = read_invite("  " + text[:40] + "\n" + text[40:] + " ")
+    assert (m["host"], m["port"], m["user"], m["name"]) == ("10.0.0.5", 2222, "owner", "anna at 10.0.0.5") and m["invite"]["hostkey"] == "ssh-ed25519 AAAA"
+    for bad in ("hello", "deskhand-invite:AAAA", text[:-20]):
+        with pytest.raises(LinkError):
+            read_invite(bad)

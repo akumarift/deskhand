@@ -77,9 +77,70 @@ def bundle() -> bytes:
     return buf.getvalue()
 
 
+def read_invite(text: str) -> dict:
+    """An invitation as the owner's window wrote it -> a machine for this window's list."""
+    import base64
+    try:
+        raw = "".join(text.split())
+        d = json.loads(base64.b64decode(raw.removeprefix("deskhand-invite:"), validate=True))
+        m = {"name": f"{d['name']} at {d['host']}", "host": str(d["host"]), "user": str(d["user"]),
+             "port": int(d.get("port") or 22), "key": "", "invite": {"key": str(d["key"]), "hostkey": str(d["hostkey"])}}
+        if "PRIVATE KEY" not in m["invite"]["key"] or len(m["invite"]["hostkey"].split()) != 2 or not m["host"]:
+            raise ValueError
+        return m
+    except (ValueError, KeyError, TypeError):
+        raise LinkError("That is not a Deskhand invitation. Copy all of it, from deskhand-invite: to the end.") from None
+
+
+def write_invite(got: dict, host: str, port: int) -> str:
+    import base64
+    d = {"name": got["name"], "host": host, "port": port, "user": got["user"], "key": got["key"], "hostkey": got["hostkey"]}
+    return "deskhand-invite:" + base64.b64encode(json.dumps(d).encode()).decode()
+
+
+def _open_invited(m, on_event, owner) -> Link:
+    """A guest's connection: their own key, and only to the machine whose key is written in the invitation."""
+    import base64
+    import io as _io
+    import paramiko
+    inv = m["invite"]
+    c = paramiko.SSHClient()
+    kind, blob = inv["hostkey"].split()
+    port = int(m.get("port") or 22)
+    c.get_host_keys().add(m["host"] if port == 22 else f"[{m['host']}]:{port}", kind,
+                          paramiko.PKey.from_type_string(kind, base64.b64decode(blob)))
+    c.set_missing_host_key_policy(paramiko.RejectPolicy())
+    owner.progress(f"Connecting to {m['host']}…")
+    try:
+        c.connect(hostname=m["host"], port=port, username=m["user"], timeout=10, banner_timeout=15, auth_timeout=30,
+                  pkey=paramiko.Ed25519Key.from_private_key(_io.StringIO(inv["key"])), look_for_keys=False,
+                  allow_agent=False)
+        c.get_transport().set_keepalive(15)
+        chan, version = _bridge(c, m)
+    except paramiko.BadHostKeyException:
+        c.close()
+        raise LinkError(f"{m['host']} is not the machine this invitation was made for, so I did not connect.") from None
+    except paramiko.AuthenticationException:
+        c.close()
+        raise LinkError("The machine did not accept this invitation. The owner may have withdrawn it.") from None
+    except LinkError:
+        c.close()
+        raise
+    except (OSError, paramiko.SSHException, EOFError) as e:
+        c.close()
+        raise LinkError(f"Could not connect to {m['host']}. {e}") from None
+    if version != __version__:
+        c.close()
+        raise LinkError(f"{m['host']} runs Deskhand {version or '?'} and this window is {__version__}. "
+                        "Both must be the same version: update the older one.")
+    return Link(chan.makefile("rb", 1 << 16), chan.sendall, c.close, on_event)
+
+
 def open_ssh(m, on_event, owner) -> Link:
     """`owner` answers questions: password(text), trust(text), install(text) and hears progress(text)."""
     import paramiko
+    if m.get("invite"):
+        return _open_invited(m, on_event, owner)
     known = data_dir() / "known_hosts"
     c = paramiko.SSHClient()
     c.load_system_host_keys()

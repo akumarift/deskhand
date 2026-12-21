@@ -42,6 +42,7 @@ class Model:
     coords: str = "auto"
     think: bool = False
     hidden: bool = False         # the owner took it out of the menus
+    guests: bool = False         # the owner lets invited guests chat with it
 
 
 @dataclass

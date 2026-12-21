@@ -20,6 +20,9 @@ def main() -> int:
     elif cmd == "bridge":
         from deskhand.engine import bridge
         bridge()
+    elif cmd == "bridge-guest":
+        from deskhand.engine import bridge
+        bridge(guest=sys.argv[2] if len(sys.argv) > 2 else "")
     elif cmd == "quit":
         from deskhand.engine import dial
         try:

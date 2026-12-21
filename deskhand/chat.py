@@ -20,6 +20,8 @@ Working folder: {folder}
 - If a tool fails, read the message and try another way. If you cannot do it, say so.
 - The owner has protected these places. Never read, change, move or delete them, by any tool or command: {locked}"""
 
+GUEST = """You are a helpful assistant. You are talking with {name}, a guest of the person who owns the computer you run on. You have no tools here: you cannot open files, run commands, browse or use a screen, and you do not pretend that you can. Answer from what you know and say so when you do not know."""
+
 LEARNING = """
 
 You keep notes between chats, so that you get better at working for this owner on this computer.
@@ -86,13 +88,13 @@ def history(items, native, budget) -> list:
 class ChatAgent(Control):
     """hooks: like the screen agent's, plus add(item) -> index, change(index), stream(text, thought)."""
 
-    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None):
+    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest=""):
         super().__init__()
         self.items, self.client, self.screen_client = items, client, screen_client
         self.open_desktop, self.cfg, self.hooks = open_desktop, cfg, hooks
         self.files = Files(folder, cfg.locked())
-        self.memory = memory
-        self.names = [n for n in TOOLS if (cfg.commands or n != "run_command") and (memory is not None or n not in NOTES)]
+        self.memory, self.guest = memory, guest
+        self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command") and (memory is not None or n not in NOTES)]
 
     def run(self):
         try:
@@ -143,9 +145,11 @@ class ChatAgent(Control):
         while True:
             native = self.client.native_tools
             system = SYSTEM.format(folder=self.files.root, locked=", ".join(map(str, self.files.locked_roots)))
-            if self.memory is not None:
+            if self.guest:
+                system = GUEST.format(name=self.guest)
+            elif self.memory is not None:
                 system += LEARNING.format(notes=self.memory.in_words())
-            if not native:
+            if not native and self.names:
                 system += "\n\n" + in_words(self.names)
             ctx = self.client.model.context
             budget = max(1500, int(ctx * 0.72) - tokens(system) - (900 if native else 0))
@@ -160,6 +164,8 @@ class ChatAgent(Control):
                 self._check()
                 raise
         text, calls = r.text, [(n, a if isinstance(a, dict) else {}) for _, n, a in r.calls]
+        if self.guest:
+            calls = []                                   # whatever the model asks for, a guest's chat does nothing
         if not calls and (found := find_call(text, self.names)):
             text, calls = found[0], [found[1:]]
         self.hooks.stream("", "")

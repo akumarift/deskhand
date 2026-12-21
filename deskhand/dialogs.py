@@ -3,9 +3,10 @@ import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLineEdit, QPlainTextEdit, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QTabWidget,
+                               QHBoxLayout, QInputDialog, QLineEdit, QPlainTextEdit, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
+from .link import LinkError, read_invite, write_invite
 from .widgets import button, label
 
 
@@ -68,6 +69,8 @@ class ModelsDialog(QDialog):
         form.addRow(self.think)
         self.hidden = QCheckBox("Hide from the menus (for servers that are not chat models)")
         form.addRow(self.hidden)
+        self.guests = QCheckBox("Guests may chat with this model")
+        form.addRow(self.guests)
         self.save = button("Save", "go", self._save)
         form.addRow("", self.save)
         self.form = QWidget()
@@ -178,11 +181,12 @@ class ModelsDialog(QDialog):
         self.coords.setCurrentIndex(max(0, self.coords.findData(m["coords"])))
         self.think.setChecked(m["think"])
         self.hidden.setChecked(bool(m.get("hidden")))
+        self.guests.setChecked(bool(m.get("guests")))
 
     def _save(self):
         m = self._picked().data(Qt.UserRole)
         o = {"nick": self.nick.text().strip(), "context": self.context.value(), "coords": self.coords.currentData(),
-             "think": self.think.isChecked(), "vision": self.vision.currentData(), "hidden": self.hidden.isChecked()}
+             "think": self.think.isChecked(), "vision": self.vision.currentData(), "hidden": self.hidden.isChecked(), "guests": self.guests.isChecked()}
         self.win.ask("model_options", id=m["id"], options=o)
         self.news.setText("Saved.")
 
@@ -243,6 +247,9 @@ class MachineDialog(QDialog):
         form.addRow(label("The Linux computer that runs your models. It must allow SSH logins.", "muted"))
         for t, w in (("Address", self.host), ("User", self.user), ("Name", self.name), ("Port", self.port), ("Key file", row)):
             form.addRow(t, w)
+        self.kept, self.invite = m.get("invite"), line("", "Paste it here and press Save. Nothing else is needed.")
+        form.addRow(label("Or, if somebody invited you to chat with their models:", "muted"))
+        form.addRow("Invitation", self.invite)
         self.wrong = label("", "bad")
         box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
@@ -260,6 +267,13 @@ class MachineDialog(QDialog):
             self.key.setText(f)
 
     def accept(self):
+        if self.invite.text().strip():
+            try:
+                self.value = read_invite(self.invite.text())
+            except LinkError as e:
+                self.wrong.setText(str(e))
+                return
+            return super().accept()
         host = self.host.text().strip()
         if m := re.fullmatch(r"(?:ssh\s+)?([^@\s]+)@(\S+)", host):          # people paste user@host
             self.user.setText(m[1])
@@ -270,6 +284,8 @@ class MachineDialog(QDialog):
             return
         self.value = {"name": self.name.text().strip() or host, "host": host, "user": self.user.text().strip(),
                       "port": self.port.value(), "key": self.key.text().strip()}
+        if self.kept:
+            self.value["invite"] = self.kept
         super().accept()
 
 
@@ -309,6 +325,9 @@ class SettingsDialog(QDialog):
         form.addRow(self.notes)
         form.addRow(label("One note per line. Models save your preferences and what they found out about this "
                           "machine, and read these notes in every chat. Change or delete anything here.", "muted"))
+        form.addRow(label("Guests", "title"))
+        form.addRow(label("Invite friends or family to chat with models on this machine, and nothing else.", "muted"))
+        form.addRow("", button("Guests…", "", lambda: GuestsDialog(win).exec()))
         box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -324,3 +343,84 @@ class SettingsDialog(QDialog):
     def value(self):
         return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),
                 "protected": [p.strip() for p in self.protected.toPlainText().splitlines() if p.strip()]}
+
+
+class GuestsDialog(QDialog):
+    """Who may chat with models on this machine, and the invitations that let them in."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.setWindowTitle(f"Guests on {win.where}")
+        self.setMinimumWidth(560)
+        self.list = QListWidget()
+        self.list.setMaximumHeight(150)
+        self.name = line("", "A name for the guest, for example anna")
+        self.out = QPlainTextEdit(readOnly=True)
+        self.out.setPlaceholderText("The invitation appears here.")
+        self.out.setMinimumHeight(110)
+        self.news = label("", "muted")
+        row, row2 = QHBoxLayout(), QHBoxLayout()
+        row.addWidget(self.name, 1)
+        row.addWidget(button("Invite", "go", self._invite))
+        row2.addWidget(button("Remove the chosen guest", "", self._remove))
+        row2.addStretch()
+        row2.addWidget(button("Copy invitation", "", self._copy))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(12)
+        lay.addWidget(label(
+            "A guest can chat with the models you ticked \"Guests may chat with this model\" for under Models. "
+            "A guest cannot see your files, run commands, use your screen, change settings or see your chats. "
+            "Their chats are kept on this machine, where you as its owner could read them.", "muted"))
+        lay.addWidget(self.list)
+        lay.addLayout(row)
+        lay.addWidget(self.out)
+        lay.addWidget(label("Send the invitation to your guest privately: whoever has it can chat with your models "
+                            "until you remove the guest. They paste it under \"Add a machine\". Their computer "
+                            "must be able to reach this machine by SSH.", "muted"))
+        lay.addLayout(row2)
+        lay.addWidget(self.news)
+        win.ask("guests", self._fill)
+
+    def _fill(self, r):
+        if r.get("error"):
+            return self.news.setText(r["error"])
+        self.list.clear()
+        for g in r.get("guests", []):
+            self.list.addItem(g["name"])
+
+    def _address(self):
+        m = self.win.machine.currentData()
+        if isinstance(m, dict):
+            return m["host"], int(m.get("port") or 22)
+        host, ok = QInputDialog.getText(self, "Address", "The address your guest uses to reach this machine\n"
+                                        "(its name or IP address in your network or VPN):")
+        return (host.strip(), 22) if ok and host.strip() else (None, 22)
+
+    def _invite(self):
+        host, port = self._address()
+        if not host:
+            return
+
+        def got(r):
+            if r.get("error"):
+                return self.news.setText(r["error"])
+            self.out.setPlainText(write_invite(r["invite"], host, port))
+            self.news.setText(f"{r['invite']['name']} is invited. This invitation is shown only now.")
+            self.name.clear()
+            self._fill(r)
+        self.win.ask("invite_guest", got, name=self.name.text())
+
+    def _remove(self):
+        it = self.list.currentItem()
+        if it:
+            self.out.clear()
+            self.win.ask("remove_guest", self._fill, name=it.text())
+            self.news.setText(f"{it.text()} can no longer connect.")
+
+    def _copy(self):
+        from PySide6.QtGui import QGuiApplication
+        if self.out.toPlainText():
+            QGuiApplication.clipboard().setText(self.out.toPlainText())
+            self.news.setText("Copied.")

@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import __version__
-from . import shell
+from . import guests, shell
 from .agent import Agent, Hooks
 from .chat import ChatAgent
 from .desktop import join_session, on_wayland, open_desktop
@@ -41,9 +41,9 @@ def jpeg64(img, side, quality):
 
 
 class Chats:
-    def __init__(self):
-        self.dir = data_dir() / "chats"
-        self.dir.mkdir(exist_ok=True, mode=0o700)
+    def __init__(self, folder=None):
+        self.dir = folder or data_dir() / "chats"
+        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.all = {}
         for f in self.dir.glob("*.json"):
             try:
@@ -84,6 +84,7 @@ class Viewer:
         self.local = self.watch = self.frame_out = False
         self.rect, self.acked = None, 0
         self.gone = False
+        self.guest, self.known = None, False     # None: the owner. A name: that guest, for good.
         threading.Thread(target=self._write, daemon=True).start()
 
     def send(self, msg):
@@ -176,8 +177,141 @@ class Job(Hooks):
 
     def gate(self):
         """With no window connected nobody could stop it, so wait for one."""
-        while not self.e.viewers and not self.agent._interrupted():
+        while not self.e.watchers() and not self.agent._interrupted():
             time.sleep(0.2)
+
+
+GUEST_OPS = {"hello", "models", "new_chat", "open_chat", "delete_chat", "set_chat", "send", "stop", "pause", "answer"}
+QUIET_OPS = {"ack", "rect", "frame_ok", "watch"}        # things a window says that mean nothing for a guest
+
+
+class GuestSide:
+    """All that one guest can see and do: chats of their own with the models the owner allows.
+    It stands where the engine stands for the owner's jobs, so a guest's chat tells only that guest."""
+
+    def __init__(self, engine, name):
+        self.e, self.name, self.memory, self.desktop = engine, name, None, None
+        self.folder = data_dir() / "guests" / name
+        self.chats, self.job, self.lock = Chats(self.folder / "chats"), None, threading.RLock()
+        self.now = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
+
+    def watchers(self):
+        return [v for v in list(self.e.viewers) if v.guest == self.name]
+
+    viewers = property(watchers)
+
+    def tell(self, msg):
+        for v in self.watchers():
+            v.send(msg)
+
+    def tell_and_wait(self, msg, limit=0):
+        self.tell(msg)
+
+    def set_state(self, name, detail, job):
+        with self.lock:
+            if name == "idle":
+                self.job = None
+                self.e.quiet_since = time.monotonic()
+            self.now = {"ev": "state", "name": name, "detail": detail, "chat": job.chat["id"], "screen": False}
+        self.tell(self.now)
+        if name == "idle":
+            self.tell({"ev": "chats", "chats": self.chats.list()})
+
+    def _models(self, look=False):
+        if look or not self.e.lib.models:
+            self.e.lib.refresh()
+        return [m for m in self.e.lib.models.values() if m.guests]
+
+    def _chat(self, id):
+        if id not in self.chats.all:
+            raise KeyError("That chat no longer exists.")
+        return self.chats.all[id]
+
+    # ---- what a guest may ask for ---------------------------------------------------------
+    def op_hello(self, v, **_):
+        ms = self._models()
+        return {"version": __version__, "host": socket.gethostname(), "guest": self.name, "chats": self.chats.list(),
+                "state": self.now, "busy": self.job is not None,
+                "settings": {"mode": ASK_ALL, "commands": False, "image_side": 1280, "max_steps": 1, "screen_model": "",
+                             "model": ms[0].id if ms else "", "folder": "", "servers": [], "protected": [],
+                             "fenced": False}}
+
+    def op_models(self, v, **_):
+        # Only what a menu needs: no addresses, no keys, nothing about the machine.
+        return {"models": [{"id": m.id, "name": m.label, "label": m.label, "url": "", "kind": "", "size": 0,
+                            "cloud": m.cloud, "vision": False, "tools": None, "thinks": None, "context": m.context,
+                            "coords": "auto", "think": False, "hidden": False, "guests": True}
+                           for m in self._models(look=True)]}
+
+    def op_new_chat(self, v, **_):
+        empty = [c for c in self.chats.all.values() if not c["items"]]
+        if len(self.chats.all) - len(empty) >= 300:
+            raise ModelError("You have 300 chats here. Delete some first.")
+        for c in empty:
+            self.chats.all.pop(c["id"])
+        ms = self._models()
+        return {"chat": self.chats.new("", ms[0].id if ms else "", "")}
+
+    def op_open_chat(self, v, id, **_):
+        return {"chat": self._chat(id)}
+
+    def op_delete_chat(self, v, id, **_):
+        if self.job and self.job.chat["id"] == id:
+            raise ModelError("Stop this chat before deleting it.")
+        self.chats.delete(id)
+        self.tell({"ev": "chats", "chats": self.chats.list()})
+
+    def op_set_chat(self, v, id, change, **_):
+        c = self._chat(id)
+        if "model" in change:
+            if change["model"] not in [m.id for m in self._models()]:
+                raise ModelError("That model is not shared with you.")
+            c["model"] = change["model"]
+            if c["items"]:
+                self.chats.save(c)
+        self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
+
+    def op_send(self, v, id, text, kind="chat", **_):
+        c, text = self._chat(id), str(text).strip()
+        if kind != "chat":
+            raise ModelError("Guests can chat, but not use the screen of this machine.")
+        if not text:
+            return
+        if len(text) > 30000:
+            raise ModelError("That message is too long.")
+        with self.lock:
+            if self.job:
+                if self.job.chat is not c:
+                    raise ModelError("Another chat of yours is still answering. Stop it or wait for it to finish.")
+                if self.now["name"] == "paused":
+                    return self.job.agent.answer("resume", text)
+                return self.job.agent.say(text)
+            model = next((m for m in self._models() if m.id == c["model"]), None)
+            if model is None:
+                raise ModelError("The owner of this machine has not shared a model with you yet." if not self._models()
+                                 else "Pick a model first.")
+            job = Job(self, c)
+            job.agent = ChatAgent(c["items"], self.folder, Client(model), Client(model), None, self.e.cfg, job,
+                                  guest=self.name)
+            self.job = job
+        if c["title"] == "New chat":
+            c["title"] = " ".join(text.split())[:60]
+        job.add({"t": "user", "text": text, "kind": "chat"})
+        self.tell({"ev": "chats", "chats": self.chats.list()})
+        self.set_state("starting", "", job)
+        job.agent.start()
+
+    def op_stop(self, v=None, **_):
+        if self.job:
+            self.job.agent.stop()
+
+    def op_pause(self, v, **_):
+        if self.job:
+            self.job.agent.pause()
+
+    def op_answer(self, v, kind, **_):
+        if self.job and kind == "resume" and self.now["name"] == "paused":
+            self.job.agent.answer(kind)
 
 
 class Engine:
@@ -188,12 +322,23 @@ class Engine:
         self.viewers, self.job, self.desktop = [], None, None
         self.now = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
-        self.quiet_since = time.monotonic()
+        self.quiet_since, self.sides = time.monotonic(), {}
 
     # ---- talking to windows -----------------------------------------------------------
+    def watchers(self):
+        return [v for v in list(self.viewers) if v.guest is None]
+
     def tell(self, msg):
-        for v in list(self.viewers):
+        for v in self.watchers():                 # news about the owner's work never goes to a guest
             v.send(msg)
+
+    def side(self, name):
+        """The guest's side of things, as long as the owner still has them on the list."""
+        if name not in [g["name"] for g in self.cfg.guests]:
+            return None
+        if name not in self.sides:
+            self.sides[name] = GuestSide(self, name)
+        return self.sides[name]
 
     def tell_and_wait(self, msg, limit=1.5):
         """For things a window on this very screen must finish before we go on."""
@@ -277,6 +422,32 @@ class Engine:
     def op_set_memory(self, v, notes, **_):
         self.memory.replace(notes if isinstance(notes, list) else [])
         return {"notes": self.memory.texts()}
+
+    def op_guests(self, v, **_):
+        return {"guests": self.cfg.guests}
+
+    def op_invite_guest(self, v, name, **_):
+        name = guests.clean_name(name)
+        if any(g["name"] == name for g in self.cfg.guests):
+            raise ModelError(f"There is already a guest called {name}. Remove them first to make a new invitation.")
+        got = guests.invite(name, Path(__file__).resolve().parent.parent / "run")
+        self.cfg.guests = self.cfg.guests + [{"name": name, "added": got["added"]}]
+        self.cfg.save()
+        return {"invite": got, "guests": self.cfg.guests}
+
+    def op_remove_guest(self, v, name, **_):
+        guests.remove(name)
+        self.cfg.guests = [g for g in self.cfg.guests if g["name"] != name]
+        self.cfg.save()
+        if side := self.sides.pop(name, None):
+            side.op_stop()
+        for w in list(self.viewers):
+            if w.guest == name:                   # show them the door now, not at their next message
+                try:
+                    w.conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        return {"guests": self.cfg.guests}
 
     def op_models(self, v, **_):
         return {"models": self.lib.refresh()}
@@ -457,6 +628,23 @@ class Engine:
 
     def _do(self, v, op, rid, req):
         fn = getattr(self, "op_" + op, None) if re.fullmatch(r"[a-z_]+", op) else None
+        if op == "guest":
+            # Said once by the guest bridge, before anything from the guest gets through. It cannot be taken
+            # back, and a connection that tries it late or with a wrong name is shut out, not let in as owner.
+            ok = not v.known and v.guest is None and self.side(str(req.get("name"))) is not None
+            v.guest, v.known = (str(req.get("name")) if ok else "\0nobody"), True
+            return
+        v.known = True
+        if v.guest is not None:
+            side = self.side(v.guest)
+            if op in QUIET_OPS and side:
+                return
+            fn = getattr(side, "op_" + op, None) if side and op in GUEST_OPS else None
+            if fn is None:
+                if rid is not None:
+                    v.send({"re": rid, "error": "Guests cannot do that." if side else
+                            "This invitation is no longer valid. Ask the owner for a new one."})
+                return
         try:
             if fn is None:
                 raise ValueError(f"Unknown request {op}. Update Deskhand on both machines.")
@@ -537,9 +725,12 @@ def run_engine():
     Engine().serve()
 
 
-def bridge():
-    """Runs at the far end of an SSH connection: passes lines between it and the engine."""
+def bridge(guest=None):
+    """Runs at the far end of an SSH connection: passes lines between it and the engine.
+    For a guest, the first thing the engine hears is who this is; the guest cannot say otherwise."""
     s = dial()
+    if guest is not None:
+        s.sendall(json.dumps({"op": "guest", "name": guest}).encode() + b"\n")
     sys.stdout.write(json.dumps({"ev": "bridge", "version": __version__}) + "\n")
     sys.stdout.flush()
 

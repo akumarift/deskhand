@@ -81,7 +81,7 @@ class Library:
         return self.models[id_]
 
     def set_options(self, id_, opts):
-        clean = {k: opts[k] for k in ("nick", "context", "coords", "think", "vision", "hidden") if k in opts}
+        clean = {k: opts[k] for k in ("nick", "context", "coords", "think", "vision", "hidden", "guests") if k in opts}
         self.cfg.models[id_] = {**self.cfg.models.get(id_, {}), **clean}
         self.cfg.save()
         return self.refresh()
@@ -92,6 +92,7 @@ class Library:
         m.context = max(2048, int(o.get("context") or m.context))
         m.think = bool(o.get("think", m.think))
         m.hidden = bool(o.get("hidden", False))
+        m.guests = bool(o.get("guests", False))
         if o.get("coords") in ("grid", "pixels"):
             m.coords = o["coords"]
         if isinstance(o.get("vision"), bool):

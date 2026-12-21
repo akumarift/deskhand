@@ -72,7 +72,24 @@ The window looks for a new release when it starts and once a day, and shows an "
 
 ## Sharing Deskhand
 
-Anyone can install Deskhand; it then works with their own computer and their own models. There are no accounts and no central server, so nobody who has the app can reach your machine. Only people with an SSH login on your machine can connect to it. See [SECURITY.md](SECURITY.md).
+Anyone can install Deskhand; it then works with their own computer and their own models. There is no central server and nothing in the app points at your machine.
+
+## Guests: letting others chat with your models
+
+Settings → Guests lets you invite people to chat with models on your machine, and nothing else.
+
+1. Under Models, tick "Guests may chat with this model" for each model you want to share. Until you do, guests see none.
+2. In Settings → Guests, type a name and press Invite. Send the invitation text to your guest privately.
+3. Your guest installs Deskhand, chooses "Add a machine" and pastes the invitation.
+
+- A guest can chat. A guest cannot see your files, run commands, use your screen, change settings, add models, or see your chats and notes. The model has no tools in a guest's chat.
+- Each invitation is a key that can only start Deskhand's guest connection on your machine: no terminal, no file transfer, no forwarding.
+- Remove a guest in the same place; they are disconnected at once.
+- Guests' chats are stored on your machine, where you could read them. Tell your guests.
+- Your guest's computer must be able to reach your machine by SSH, for example in your home network or a VPN such as Tailscale.
+- You, the owner, connect with your normal SSH login and can do everything.
+
+See [SECURITY.md](SECURITY.md).
 
 ## Privacy
 

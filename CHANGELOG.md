@@ -1,5 +1,8 @@
 # Changes
 
+## 0.5.0
+- Guests: invite friends and family to chat with the models you choose. They get no files, commands, screen or settings.
+
 ## 0.4.0
 - Notes: models remember your preferences and what they learned about the machine. You allow each note, and can read and edit them all in Settings.
 - Updates: the window finds new releases and installs them after checking their signature; your machines are offered the same version when you connect.

@@ -68,6 +68,7 @@ class Settings(_Stored):
     folder: str = ""
     servers: list = field(default_factory=list)   # [{"url", "key"}]
     protected: list = field(default_factory=lambda: list(PROTECTED))
+    guests: list = field(default_factory=list)    # [{"name", "added"}]: people invited to chat, nothing more
     models: dict = field(default_factory=dict)    # id -> {"nick", "context", "coords", "think", "vision", "hidden"}
 
     def locked(self) -> list:
