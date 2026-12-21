@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGr
 from . import __version__, link, update
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
-from .widgets import (CARDS, ON_LINUX, STYLE, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label,
+from .widgets import (CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip,
+                      label,
                       picture64)
 
 HERE = "This computer"
@@ -82,6 +83,9 @@ class Main(QWidget):
         self.since, self.aside, self.guest = 0.0, False, ""
         self.states, self.listed = {}, []           # what each chat is doing; the chats in the list
         self.panel, self.markers = Panel(), [Marker(), Marker()]
+        self.mini = MiniWatch()                      # the small on-top panel for watching another machine
+        self.mini.stop.connect(lambda: self.ask("stop", id=self._screen_chat()))
+        self.mini.back.connect(lambda: self.small.setChecked(False))
         self.setObjectName("main")
         self.setWindowTitle(f"Deskhand {__version__}")
         self.retries, self.opening = 0, ""           # automatic tries to get a lost connection back
@@ -143,9 +147,14 @@ class Main(QWidget):
         self.watch = button("Watch screen", "", None)
         self.watch.setCheckable(True)
         self.watch.toggled.connect(self._watch)
+        self.small = button("Small panel", "", None, "Shrink Deskhand to a small window that stays on top, with the live "
+                            "screen and a Stop button. With two monitors it goes to the other one.")
+        self.small.setCheckable(True)
+        self.small.toggled.connect(self._small)
         head = QHBoxLayout()
         head.addWidget(self.title, 1)
         head.addWidget(self.folder)
+        head.addWidget(self.small)
         head.addWidget(self.watch)
 
         self.feed = QWidget(objectName="feed")
@@ -327,6 +336,8 @@ class Main(QWidget):
         self.attempt += 1
         if self.link:
             self.link.close()
+        if self.small.isChecked():
+            self.small.setChecked(False)
         self.link, self.chat, self.models, self.guest, self.states = None, {}, [], "", {}
         self.state = dict(IDLE)
         self._come_back()
@@ -757,13 +768,13 @@ class Main(QWidget):
             self._point(e)
         elif ev == "dodge":
             mid = self.panel.screen().availableGeometry().center().x()
-            self.panel.dock(right=self.panel.geometry().center().x() < mid)
+            self.panel.dock(right=self.panel.geometry().center().x() < mid, away_from=self._screen())
             self.ask("ack", n=e["ack"])
         elif ev == "frame":
-            self.live.frame(e["jpeg"], e.get("mouse"), e.get("who", ""))
+            (self.mini.live if self.mini.isVisible() else self.live).frame(e["jpeg"], e.get("mouse"), e.get("who", ""))
             self.ask("frame_ok")
         elif ev == "noscreen":
-            self.live.say(e["text"])
+            (self.mini.live if self.mini.isVisible() else self.live).say(e["text"])
         elif ev == "chats":
             self._chat_list(e["chats"])
         elif ev == "chat" and e["chat"]["id"] == self.chat.get("id"):
@@ -845,6 +856,7 @@ class Main(QWidget):
         self.folder.setVisible(up and not self.guest)
         self.watch.setVisible(up and not self.guest)
         self.team.setEnabled(up and name == "idle")
+        self.small.setVisible(up and not self.guest and not self.local)   # on the machine itself the step panel does this job
         for w in (self.use, self.mode, self.screen_model, self.team, self.models_btn, self.set_btn):
             w.setVisible(not self.guest)             # a guest chats; the rest belongs to the owner of the machine
         eyes = next((m for m in self.models if m["id"] == (self.chat.get("screen_model") or self.chat.get("model"))), None)
@@ -875,6 +887,10 @@ class Main(QWidget):
         if others:
             text = (text + " · " if text else "") + (f"{others} other chats are working" if others > 1 else "1 other chat is working")
         self.status.setText(text)
+        if self.mini.isVisible():
+            on = next((s for s in self.states.values() if s.get("screen")), None)
+            self.mini.state.setText(clip((on or {}).get("detail") or BUSY.get((on or {}).get("name", ""), "") or text or "Idle", 60))
+            self.mini.stop_btn.setEnabled(bool(self.states))
         if self.aside:
             self.panel.state.setText("Allow this step?" if name == "waiting" else text)
 
@@ -903,6 +919,35 @@ class Main(QWidget):
         if not self.live.big:
             self.split.setSizes([int(w * 0.42), int(w * 0.58)])
 
+    def _screen_chat(self):
+        """The chat whose model is on the screen right now, or the one shown."""
+        return next((i for i, s in self.states.items() if s.get("screen")), self.chat.get("id"))
+
+    def _small(self, on):
+        """Swap the window for the small on-top panel, or back."""
+        if on:
+            self.mini.live.say("Waiting for the first picture…")
+            self.mini.place(self.screen())           # the other monitor if there is one, else this one's corner
+            self.mini.show()
+            self.mini.raise_()
+            self.ask("watch", on=True)
+            self.showMinimized()
+        else:
+            self.mini.hide()
+            if not self.watch.isChecked():
+                self.ask("watch", on=False)
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+        self._tick()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        # Minimised while a model is on another machine's screen: keep an eye on it through the small panel.
+        if e.type() == e.Type.WindowStateChange and self.isMinimized() and not self.local and not self.small.isChecked() \
+                and any(s.get("screen") for s in self.states.values()):
+            QTimer.singleShot(0, lambda: self.small.setChecked(True))
+
     def _watch(self, on):
         if not on and self.live.big:
             self._zoom()
@@ -923,7 +968,7 @@ class Main(QWidget):
             self.hide()
             self.panel.show()
             self.panel.fit()
-            self.panel.dock()
+            self.panel.dock(away_from=self._screen())    # with two monitors: on the one the model does not use
         self.panel.raise_()
         self.panel.set_waiting(s["name"] == "waiting")
         if s["name"] == "thinking":
@@ -955,7 +1000,7 @@ class Main(QWidget):
         return QGuiApplication.primaryScreen()
 
     def _point(self, e):
-        self.live.point(e["points"], e["size"], e.get("who", ""))
+        (self.mini.live if self.mini.isVisible() else self.live).point(e["points"], e["size"], e.get("who", ""))
         if not self.local:
             return
         self.origin = e["origin"]
@@ -977,6 +1022,8 @@ class Main(QWidget):
         if not (self.local and self.panel.isVisible()):
             return
         s, g = self._screen(), self.panel.frameGeometry()
+        if not s.geometry().intersects(g):           # on the other monitor: not in the model's picture, nothing to hide
+            return self.ask("rect", rect=None)
         r = s.devicePixelRatio()
         self.ask("rect", rect=[round((g.x() - s.geometry().x()) * r), round((g.y() - s.geometry().y()) * r),
                                round(g.width() * r), round(g.height() * r)])
@@ -989,6 +1036,7 @@ class Main(QWidget):
                 return
         if self.link:
             self.link.close()
+        self.mini.close()
         e.accept()
         QApplication.quit()
 

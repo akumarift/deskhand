@@ -1,5 +1,9 @@
 # Changes
 
+## 0.8.3
+- "Small panel": Deskhand shrinks to a small window that stays on top, with the live screen, what the model is doing and a Stop button. It also appears by itself when you minimise Deskhand while a model is using the screen.
+- With two monitors, the small panel and the step panel go to the monitor the model is not working on.
+
 ## 0.8.2
 - Screen control is about twice as fast and finishes more tasks. Measured on real Calculator tasks with a local vision model: 4 of 8 tasks at about 6 s per step before, 11 of 12 at 3.7 s per step now (see tools/aim).
   - The model names what it aims at; its memory of earlier steps keeps those words, not old coordinates, which used to pull later clicks a button off.

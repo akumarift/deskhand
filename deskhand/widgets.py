@@ -520,6 +520,55 @@ def picture64(image: QImage) -> str:
     return base64.b64encode(bytes(buf.data())).decode()
 
 
+def corner_screen(widget, away_from=None):
+    """The screen a small panel should sit on: another one than `away_from` when there is one."""
+    screens = QGuiApplication.screens()
+    others = [s for s in screens if s is not away_from]
+    if away_from is not None and others:
+        return others[0]
+    return away_from or widget.screen() or QGuiApplication.primaryScreen()
+
+
+class MiniWatch(QFrame):
+    """A small window that stays on top while a model works on another machine's screen: the live picture,
+    what it is doing, and Stop. For watching with half an eye while you do something else."""
+    stop, back = Signal(), Signal()
+
+    def __init__(self):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setObjectName("panel")
+        self.live, self.state = LiveView(), label("", "pstate", False)
+        self.live.setMinimumSize(400, 225)
+        self.live.setToolTip("")
+        self.live.zoom.connect(self.back.emit)
+        self.stop_btn = button("Stop", "stop", self.stop.emit)
+        row = QHBoxLayout()
+        row.addWidget(self.state, 1)
+        row.addWidget(button("Open Deskhand", "", self.back.emit))
+        row.addWidget(self.stop_btn)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+        lay.addWidget(self.live, 1)
+        lay.addLayout(row)
+        self.resize(440, 300)
+        self._grab = None
+
+    def place(self, away_from=None):
+        a = corner_screen(self, away_from).availableGeometry()
+        self.move(a.right() - self.width() - 16, a.bottom() - self.height() - 16)
+
+    def mousePressEvent(self, e):
+        self._grab = e.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, e):
+        if self._grab is not None:
+            self.move(e.globalPosition().toPoint() - self._grab)
+
+    def mouseReleaseEvent(self, e):
+        self._grab = None
+
+
 class Panel(QFrame):
     """Shows the current step on the machine being used. It never takes keyboard focus,
     so typing still reaches the right program."""
@@ -560,8 +609,9 @@ class Panel(QFrame):
             self.move(self.x(), max(area.top(), bottom - self.height()))
         self.moved.emit()
 
-    def dock(self, right=True):
-        a = self.screen().availableGeometry()
+    def dock(self, right=True, away_from=None):
+        """Bottom corner of a screen. With two monitors, the one that is NOT being worked on, so it is never in the way."""
+        a = corner_screen(self, away_from).availableGeometry()
         self.move(a.right() - self.width() - 16 if right else a.left() + 16, a.bottom() - self.height() - 16)
         self.moved.emit()
 

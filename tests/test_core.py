@@ -606,3 +606,22 @@ def test_second_look_for_the_named_target():
     assert Agent("save", off, s2, Settings(mode=ASK_NEVER, settle=0), Hooks()).work()[0] and s2.did[0][1:3] == (192, 108)   # off unless asked for
     from deskhand.actions import Action
     assert Action("click", {"target": "the Save button", "x": 1, "y": 2}).label() == "Click the Save button" and Action("click", {"x": 1, "y": 2}).label() == "Click"
+
+
+def test_small_panels_go_to_the_other_monitor(monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from deskhand import widgets
+    one, two = object(), object()
+
+    class Fake:
+        screens = staticmethod(lambda: [one, two])
+        primaryScreen = staticmethod(lambda: one)
+
+    class Panel:
+        def screen(self): return one
+    monkeypatch.setattr(widgets, "QGuiApplication", Fake)
+    assert widgets.corner_screen(Panel(), away_from=one) is two and widgets.corner_screen(Panel(), away_from=two) is one
+    assert widgets.corner_screen(Panel()) is one                       # nothing to keep away from: where it is
+    Fake.screens = staticmethod(lambda: [one])
+    assert widgets.corner_screen(Panel(), away_from=one) is one        # a single monitor: its corner
