@@ -43,8 +43,9 @@ class Model:
 
     def __init__(self, *answers): self.answers, self.prompts = list(answers), []
 
-    def ask(self, system, prompt, jpeg, schema, cancelled, on_text):
+    def ask(self, system, prompt, jpeg, schema, cancelled, on_text, think=None):
         self.prompts.append(prompt)
+        self.thinks = getattr(self, "thinks", []) + [think]
         a = self.answers.pop(0)
         if a == "HANG":
             while not cancelled():
@@ -586,3 +587,22 @@ def test_servers_are_not_asked_at_every_click(server, lib):
     assert len(asked) <= 1 and [m["label"] for m in lib.refresh()][0] == "Q" and len(first) == 2     # options still apply
     lib.refresh(fresh=True)
     assert len(asked) == 2 if not asked[:1] else len(asked) >= 2                                      # "Look again" asks
+
+
+def test_second_look_for_the_named_target():
+    """The model says what it aims at; a fresh question pins down where that is; old numbers stay out of its memory."""
+    m = Model(js("click", target="the Save button", x=1, y=1), '{"x": 500, "y": 250}', js("double_click", x=10, y=10),
+              js("click", target="the OK button", x=300, y=400), "sorry, I cannot tell", js("done", text="ok"))
+    s = Screen()
+    a = Agent("save it", m, s, Settings(mode=ASK_NEVER, settle=0, second_look=True), Hooks())
+    assert a.work() == (True, "ok")
+    clicks = [d[1:3] for d in s.did if d[0] == "click"]
+    # first aim (1,1) of 1000 -> top-left quarter-size part of the screen, where the closer look says the middle
+    assert clicks == [(240, 68), (19, 11), (576, 432)]         # closer look used; none without a target; a useless answer falls back
+    assert "the Save button" in m.prompts[1] and "0 (left edge) to 1000" in m.prompts[1] and m.thinks[1] is False
+    assert "click on the Save button" in m.prompts[2] and '"x"' not in m.prompts[2].split("Step 1")[1].split("\n")[0]
+    off = Model(js("click", target="the Save button", x=100, y=100), js("done", text="ok"))
+    s2 = Screen()
+    assert Agent("save", off, s2, Settings(mode=ASK_NEVER, settle=0), Hooks()).work()[0] and s2.did[0][1:3] == (192, 108)   # off unless asked for
+    from deskhand.actions import Action
+    assert Action("click", {"target": "the Save button", "x": 1, "y": 2}).label() == "Click the Save button" and Action("click", {"x": 1, "y": 2}).label() == "Click"

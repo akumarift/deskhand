@@ -360,6 +360,13 @@ class Engine:
     def __init__(self):
         self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
         self.cfg.folder = self.cfg.folder or str(Path.home())
+        if self.cfg.tuned < 1:                       # settings saved by an older version: move its old default along
+            if self.cfg.image_side == 1280:
+                self.cfg.image_side = 1600           # 11 of 12 test tasks finished at 1600, 11 of 16 at 1280
+            if self.cfg.settle == 1.0:
+                self.cfg.settle = 1.5                # now an upper limit, not a fixed wait
+            self.cfg.tuned = 1
+            self.cfg.save()
         self.lib, self.lock = Library(self.cfg), threading.RLock()
         self.viewers, self.desktop = [], None
         self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen

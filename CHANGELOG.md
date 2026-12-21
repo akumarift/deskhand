@@ -1,5 +1,13 @@
 # Changes
 
+## 0.8.2
+- Screen control is about twice as fast and finishes more tasks. Measured on real Calculator tasks with a local vision model: 4 of 8 tasks at about 6 s per step before, 11 of 12 at 3.7 s per step now (see tools/aim).
+  - The model names what it aims at; its memory of earlier steps keeps those words, not old coordinates, which used to pull later clicks a button off.
+  - No long thinking before each step (the model's "Think before answering" option switches it back on).
+  - After a step it waits only until the screen stops changing.
+  - The screenshot sent to the model is 1600 px by default.
+- Step cards and the pointer say what is being clicked ("Click the Save button").
+
 ## 0.8.1
 - "Look again" now also re-asks each server what its models can do, so a model that was restarted with a vision file is recognised without restarting Deskhand.
 - A chat model is no longer offered the screen tool when the screen model cannot see.

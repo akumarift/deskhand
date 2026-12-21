@@ -3,9 +3,11 @@ import json
 import re
 from dataclasses import dataclass
 
-POINT = {"x": {"type": "integer"}, "y": {"type": "integer"}}
+# "target" comes first: the model says what it aims at before it gives numbers, and the app can look again for it.
+POINT = {"target": {"type": "string"}, "x": {"type": "integer"}, "y": {"type": "integer"}}
+AIMED = {"click", "double_click", "right_click", "move"}      # one target, which a second look can pin down
 SPEC = {
-    "click": (POINT, "left-click at x,y"),
+    "click": (POINT, "left-click at x,y; target names what you click in a few words, e.g. \"the Save button in the dialog\""),
     "double_click": (POINT, "double-click at x,y"),
     "right_click": (POINT, "right-click at x,y"),
     "move": (POINT, "move the mouse to x,y without clicking"),
@@ -57,8 +59,10 @@ class Action:
             return "Ask you a question"
         if n == "done":
             return "Finish"
-        return {"click": "Click", "double_click": "Double-click", "right_click": "Right-click",
+        verb = {"click": "Click", "double_click": "Double-click", "right_click": "Right-click",
                 "move": "Move the mouse here", "drag": "Drag"}[n]
+        what = a.get("target", "")
+        return (f"Move the mouse to {what}" if n == "move" else f"{verb} {what}") if what else verb
 
 
 def allowed(commands: bool):
@@ -116,6 +120,10 @@ def parse(raw: str, commands: bool = True) -> Action:
     args = {}
     for key, kind in SPEC[name][0].items():
         val = obj.get(key)
+        if key == "target":                       # optional: older answers and some models leave it out
+            if str(val or "").strip():
+                args[key] = " ".join(str(val).split())[:120]
+            continue
         if val is None and key == "amount":
             val = 5
         if val is None and key == "seconds":

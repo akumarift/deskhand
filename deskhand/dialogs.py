@@ -329,7 +329,8 @@ class SettingsDialog(QDialog):
         form.addRow(self.commands)
         form.addRow("Step limit per message", self.steps)
         form.addRow("Screenshot size", self.side)
-        form.addRow("", label("Larger makes small text readable for the model, but every step takes longer.", "muted"))
+        form.addRow("", label("1600 px did best in tests with a 2560 px screen. Larger is slower and was not better: at 1920 px "
+                              "the test model missed its targets.", "muted"))
         self.rounds = spin(1, 12, s.get("talk_rounds", 3), 1)
         form.addRow("Round table: turns per model", self.rounds)
         self.claude = QCheckBox("Offer Claude Code on this machine as a model")

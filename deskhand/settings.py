@@ -60,11 +60,14 @@ class Settings(_Stored):
     FILE = "engine.json"
     mode: str = ASK_ALL
     commands: bool = True         # may the model propose terminal commands at all
-    image_side: int = 1280        # longest side of the screenshot sent to the model
+    image_side: int = 1600        # longest side of the screenshot sent to the model (measured: see tools/aim)
+    tuned: int = 0                # which measured defaults this file has already been moved to
     max_steps: int = 60           # per message
     talk_rounds: int = 3          # how often each model speaks at a round table, per message
     claude_cli: bool = False      # offer the Claude Code command line on this machine as a model
-    settle: float = 1.0           # seconds to wait after a screen action before looking again
+    settle: float = 1.5           # the longest wait after a screen action for the screen to stop changing
+    second_look: bool = False     # before a click, ask the model once more where the thing is. Measured with
+                                  # Qwen 4: it pointed well alone but made whole tasks worse, so it is off.
     model: str = ""               # last used, offered for new chats
     screen_model: str = ""        # "" = same as the chat model
     folder: str = ""

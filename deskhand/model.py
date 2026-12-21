@@ -77,14 +77,15 @@ class Client:
         self.send_think = model.thinks is not False
         self.native_tools = model.tools is not False
 
-    def ask(self, system, prompt, jpeg, schema, cancelled, on_text) -> str:
+    def ask(self, system, prompt, jpeg, schema, cancelled, on_text, think=None) -> str:
         """One question with one picture, answered in the given JSON shape."""
-        r = self.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt, "image": jpeg}],
-                      cancelled, lambda text, thought: on_text(text), schema=schema,
-                      limit=6000 if self.model.think else 1024)
+        think = self.model.think if think is None else think
+        msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt, "image": jpeg}]
+        r = self.chat(msgs, cancelled, lambda text, thought: on_text(text), schema=schema,
+                      limit=6000 if think else 1024, think=think)
         return r.text or r.thought
 
-    def chat(self, messages, cancelled, on_text, schema=None, tools=None, limit=None, enough=None) -> Reply:
+    def chat(self, messages, cancelled, on_text, schema=None, tools=None, limit=None, enough=None, think=None) -> Reply:
         """Stream one answer. `cancelled()` is polled so Stop works even mid-answer;
         `enough(text)` can end the answer early."""
         out: queue.Queue = queue.Queue()
@@ -92,7 +93,7 @@ class Client:
 
         def work():
             try:
-                for piece in self._stream(messages, schema, tools, limit, gone):
+                for piece in self._stream(messages, schema, tools, limit, gone, think):
                     out.put(piece)
                 out.put(("end", None))
             except Exception as e:  # handed to the waiting thread below
@@ -135,7 +136,7 @@ class Client:
             gone.set()
 
     # ---- wire formats -------------------------------------------------------------
-    def _body(self, messages, schema, tools, limit):
+    def _body(self, messages, schema, tools, limit, think=None):
         m, ollama, wire = self.model, self.model.kind == "ollama", []
         for msg in messages:
             w = {"role": msg["role"], "content": msg["content"]}
@@ -163,8 +164,11 @@ class Client:
             if schema and self.use_schema:
                 body["format"] = schema
             if self.send_think:
-                body["think"] = m.think
+                body["think"] = m.think if think is None else bool(think)
             return m.url + "/api/chat", body
+        if think is not None and self.send_think:
+            # llama.cpp and vLLM: switch the model's thinking on or off for this one answer
+            body["chat_template_kwargs"] = {"enable_thinking": bool(think)}
         if limit:
             body["max_tokens"] = limit
         if schema:
@@ -239,12 +243,12 @@ class Client:
                 if p.poll() is None:
                     p.kill()
 
-    def _stream(self, messages, schema, tools, limit, gone):
+    def _stream(self, messages, schema, tools, limit, gone, think=None):
         if self.model.kind == "claude":
             yield from self._stream_claude(messages, gone)
             return
         while True:
-            url, body = self._body(messages, schema, tools, limit)
+            url, body = self._body(messages, schema, tools, limit, think)
             r = session(self.model.key).post(url, json=body, stream=True, timeout=(5, 1800))
             if r.status_code == 200:
                 break
@@ -255,7 +259,8 @@ class Client:
                                 "needs the model's vision file.)")
             # Older servers and some models refuse these extras: drop one and try again.
             if r.status_code in (400, 404, 422, 500, 501):
-                if self.send_think and "think" in detail and self.model.kind == "ollama":
+                if self.send_think and ("think" in detail or "chat_template_kwargs" in detail) \
+                        and (self.model.kind == "ollama" or "chat_template_kwargs" in body):
                     self.send_think = False
                     continue
                 if "tools" in body and re.search(r"tool|jinja|template", detail, re.I):
