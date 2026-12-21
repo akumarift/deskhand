@@ -56,6 +56,9 @@ class Reply:
     thought: str = ""
     calls: list = field(default_factory=list)    # [(id, name, args)]
     speed: float = 0.0                           # tokens per second, measured by the server or estimated
+    exact: bool = False                          # the speed is the server's own figure, not our estimate
+    first: float = 0.0                           # seconds until the first word came
+    read: tuple = ()                             # (tokens of the request, tokens per second) where the server says
 
 
 def split_thought(text: str) -> tuple:
@@ -96,7 +99,7 @@ class Client:
                 out.put(("error", e))
 
         threading.Thread(target=work, daemon=True).start()
-        raw, thought, calls, speed, first = "", "", [], 0.0, 0.0
+        raw, thought, calls, speed, first, exact, read, asked = "", "", [], 0.0, 0.0, False, (), time.monotonic()
         try:
             while True:
                 if cancelled():
@@ -112,7 +115,9 @@ class Client:
                 elif kind == "thought":
                     thought += val
                 elif kind == "speed":
-                    speed = float(val)
+                    speed, exact = float(val), True
+                elif kind == "read":
+                    read = val
                 elif kind == "call":
                     calls.append(val)
                 elif kind == "error":
@@ -124,7 +129,7 @@ class Client:
                     took, wrote = time.monotonic() - first, len(raw) + len(thought)
                     if not speed and first and took > 0.3 and wrote > 60:
                         speed = wrote / 4 / took             # no figure from the server: about four letters a token
-                    return Reply(text, thought or inner, calls, speed)
+                    return Reply(text, thought or inner, calls, speed, exact, first - asked if first else 0.0, read)
                 on_text(text, thought or inner)
         finally:
             gone.set()
@@ -275,10 +280,15 @@ class Client:
                 d = json.loads(line)
                 if d.get("error"):
                     raise ModelError(_message(json.dumps(d)))
+                t = d.get("timings") or {}
                 if d.get("eval_count") and d.get("eval_duration"):                   # Ollama's own count
                     yield "speed", d["eval_count"] / (d["eval_duration"] / 1e9)
-                elif (d.get("timings") or {}).get("predicted_per_second"):           # llama.cpp's
-                    yield "speed", d["timings"]["predicted_per_second"]
+                    if d.get("prompt_eval_count") and d.get("prompt_eval_duration"):
+                        yield "read", (d["prompt_eval_count"], d["prompt_eval_count"] / (d["prompt_eval_duration"] / 1e9))
+                elif t.get("predicted_per_second"):                                  # llama.cpp's
+                    yield "speed", t["predicted_per_second"]
+                    if t.get("prompt_n") and t.get("prompt_per_second"):
+                        yield "read", (t["prompt_n"], t["prompt_per_second"])
                 if self.model.kind == "ollama":
                     msg = d.get("message") or {}
                     for i, c in enumerate(msg.get("tool_calls") or []):

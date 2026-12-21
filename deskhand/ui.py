@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QTextCursor
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QProgressBar, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout,
                                QWidget)
 
@@ -207,14 +207,16 @@ class Main(QWidget):
         self.use = button("Use the screen", "", lambda: self.send("screen"),
                           "Send this straight to the screen: the model works with mouse and keyboard until it is done.")
         self.go = button("Send", "go", lambda: self.send())
-        tools = QHBoxLayout()
-        tools.setSpacing(8)
-        tools.addWidget(self.model, 3)
         self.team = button("Round table", "", self._pick_team,
                            "Let other models join this chat: they answer each other in turn, and you can join in.")
-        tools.addWidget(self.screen_model, 3)
-        tools.addWidget(self.team, 2)
-        tools.addWidget(self.mode, 3)
+        self.tools = tools = QGridLayout()           # one row when there is room, two when the live screen takes it
+        tools.setSpacing(8)
+        self.narrow = None
+        self.fill = QProgressBar(textVisible=False)  # how full the model's memory for this chat is
+        self.fill.setFixedHeight(5)
+        self.fill.setRange(0, 100)
+        self.fill.hide()
+        self.fills = {}
         send = QVBoxLayout()
         send.setSpacing(6)
         send.addWidget(self.go)
@@ -233,6 +235,13 @@ class Main(QWidget):
         c.setContentsMargins(12, 10, 12, 12)
         c.addLayout(write)
         c.addLayout(tools)
+        c.addWidget(self.fill)
+        self._arrange(False)
+
+        def fit(e, frame=self.composer):             # whenever the message box gets wider or narrower
+            QFrame.resizeEvent(frame, e)
+            self._arrange(frame.width() < 760)
+        self.composer.resizeEvent = fit
 
         mid = QWidget()
         m = QVBoxLayout(mid)
@@ -433,11 +442,41 @@ class Main(QWidget):
         v = box.currentData()
         if v in ("add", "again"):
             self._show_models()
-            self.open_models(adding=True) if v == "add" else self.find_models()
+            self.open_models(adding=True) if v == "add" else self.ask("models", self._on_models, fresh=True)
             return
         self.chat[key] = v
         self.ask("set_chat", id=self.chat["id"], change={key: v})
         self._show_models()
+
+    def _arrange(self, narrow):
+        """The menus under the message box: side by side, or the mode menu on a row of its own so nothing is cut off."""
+        if narrow == self.narrow:
+            return
+        self.narrow = narrow
+        for w in (self.model, self.screen_model, self.team, self.mode):
+            self.tools.removeWidget(w)
+        self.tools.addWidget(self.model, 0, 0)
+        self.tools.addWidget(self.screen_model, 0, 1)
+        self.tools.addWidget(self.team, 0, 2)
+        if narrow:
+            self.tools.addWidget(self.mode, 1, 0, 1, 3)
+        else:
+            self.tools.addWidget(self.mode, 0, 3)
+        for col, share in enumerate((3, 3, 2, 0 if narrow else 3)):
+            self.tools.setColumnStretch(col, share)
+
+
+    def _show_fill(self):
+        share, cut = self.fills.get(self.chat.get("id"), self.chat.get("full") or (0, False))
+        self.fill.setVisible(share >= 0.05)
+        self.fill.setValue(round(share * 100))
+        warn = cut or share > 0.85
+        self.fill.setStyleSheet("QProgressBar { background: #D3DCD8; border: none; border-radius: 2px; } "
+                                f"QProgressBar::chunk {{ background: {'#FF5A36' if warn else '#566B66'}; border-radius: 2px; }}")
+        self.fill.setToolTip(f"The model's memory for this chat is {round(share * 100)}% full."
+                             + (" The oldest messages are now left out, so it no longer knows them. Start a new chat "
+                                "for a new subject." if cut else
+                                " Soon the oldest messages will be left out." if warn else ""))
 
     def _pick_team(self):
         """Tick the models that sit at this chat's round table, next to the chat model."""
@@ -478,10 +517,11 @@ class Main(QWidget):
         if not self.link or not self.settings:
             return
         def show(r):
-            d = SettingsDialog(self, r.get("notes"))
+            listed = r.get("listed", [{"kind": "machine", "text": t} for t in r.get("notes", [])])
+            d = SettingsDialog(self, listed)
             if d.exec():
                 self.ask("settings", change=d.value())
-                if "notes" in r and d.memory() != r["notes"]:
+                if "notes" in r and d.memory() != [{"kind": n.get("kind", "machine"), "text": n["text"]} for n in listed]:
                     self.ask("set_memory", notes=d.memory())
         self.ask("memory", show)
 
@@ -586,6 +626,7 @@ class Main(QWidget):
             self._put(i, it)
         self.show_blank("" if self.chat["items"] else "What shall we work on?")
         self._show_models()
+        self._show_fill()
         self._on_state(self.states.get(self.chat["id"], IDLE))
         self.input.setFocus()
 
@@ -607,8 +648,13 @@ class Main(QWidget):
         if it["t"] == "text":                    # name the model where it starts or changes, not every time
             who = it.get("model", "") if it.get("model") != self.speaker else ""
             if it.get("tps"):
-                who = (who + " · " if who else "") + f"{it['tps']} tokens/s"
+                who = (who + " · " if who else "") + f"{'~' if it.get('est') else ''}{it['tps']} tokens/s"
+            if it.get("ttfw"):
+                who += f" · first word after {it['ttfw']:g} s"
             w = Prose(it["text"], who)
+            if it.get("read"):
+                w.who.setToolTip(f"It read your {it['read'][0]:,} tokens at {it['read'][1]:,} tokens per second before answering."
+                                 + (" The speed is an estimate: this server does not report it." if it.get("est") else ""))
             self.speaker = it.get("model") or self.speaker
         else:
             w = CARDS[it["t"]](it)
@@ -703,6 +749,10 @@ class Main(QWidget):
                 self.opening = e["chat"]             # the screen is being used: show the chat that does it, once
                 self.open_chat(e["chat"])
             self._chat_list(self.listed)
+        elif ev == "context":
+            self.fills[e["chat"]] = (e["share"], e["cut"])
+            if mine:
+                self._show_fill()
         elif ev == "point":
             self._point(e)
         elif ev == "dodge":
@@ -797,7 +847,12 @@ class Main(QWidget):
         self.team.setEnabled(up and name == "idle")
         for w in (self.use, self.mode, self.screen_model, self.team, self.models_btn, self.set_btn):
             w.setVisible(not self.guest)             # a guest chats; the rest belongs to the owner of the machine
-        self.use.setEnabled(up and name == "idle")
+        eyes = next((m for m in self.models if m["id"] == (self.chat.get("screen_model") or self.chat.get("model"))), None)
+        blind = bool(eyes and eyes["vision"] is False)
+        self.use.setEnabled(up and name == "idle" and not blind)
+        self.use.setToolTip(f"{eyes['label']} cannot see pictures, so it cannot use the screen. Choose a model that can in the "
+                            "\"Screen\" menu." if blind else
+                            "Send this straight to the screen: the model works with mouse and keyboard until it is done.")
         self.go.setEnabled(up and (name == "idle" or mine))
         busy = mine and name not in ("idle", "waiting", "paused", "asking")
         self.input.setPlaceholderText(
@@ -815,7 +870,7 @@ class Main(QWidget):
             if name == "thinking" and secs > 20 and not self.live_row:
                 text += ". The first answer can take a while: the model is being loaded."
         if name == "thinking" and self.tps and self.live_row:
-            text += f" · {self.tps} tokens/s"
+            text += f" · ~{self.tps} tokens/s"
         others = len([i for i in self.states if i != self.chat.get("id")])
         if others:
             text = (text + " · " if text else "") + (f"{others} other chats are working" if others > 1 else "1 other chat is working")

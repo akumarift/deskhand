@@ -11,6 +11,7 @@ import pytest
 import requests
 
 ROOT = Path(__file__).parent.parent
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the engine runs on the Linux machine only")
 URL = "http://127.0.0.1:11434"
 
 
@@ -432,3 +433,29 @@ def test_an_older_window_does_not_downgrade_a_machine(monkeypatch):
     with pytest.raises(link.LinkError, match="Not connected"):
         link.open_ssh({"host": "h", "user": "u"}, print, Owner())
     assert "Update the machine?" in Owner.asked[0]
+
+
+def test_figures_context_and_tidy(chat):
+    chat.ask("set_memory", notes=[{"kind": "you", "text": "Likes tea"}, {"kind": "you", "text": "Prefers tea to coffee"},
+                                  {"kind": "machine", "text": "Has two screens"}])
+    script({"text": "x" * 900, "slow": .01})
+    chat.ask("send", id=chat.id, text="go on")
+    ctx = chat.until(lambda e: e["ev"] == "context")[-1]
+    chat.state("idle")
+    answer = chat.ask("open_chat", id=chat.id)["chat"]
+    assert 0 < ctx["share"] < 0.2 and ctx["cut"] is False and answer["full"] == [ctx["share"], False]
+    item = answer["items"][-1]
+    assert item["tps"] > 20 and item["est"] is True and item["ttfw"] >= 0                # the stand-in gives no figures
+    sent = seen()[0]["messages"][0]["content"]
+    assert "(about you) Likes tea" in sent and "would this still matter in a month" in sent
+    script({"text": 'Here: [{"kind": "you", "text": "Prefers tea to coffee"}, {"kind": "machine", "text": "Has two screens"}] done'})
+    assert chat.ask("tidy_memory")["proposal"] == [{"kind": "you", "text": "Prefers tea to coffee"}, {"kind": "machine", "text": "Has two screens"}]
+    assert len(chat.ask("memory")["listed"]) == 3                                           # only a proposal
+    script({"text": "I cannot do that."})
+    assert "did not answer with a list" in chat.ask("tidy_memory")["error"]
+    script({"call": ["remember", {"note": "The shop project uses pnpm", "kind": "project"}]}, {"text": "ok"})
+    chat.ask("settings", change={"mode": "ask_never"})
+    chat.ask("send", id=chat.id, text="note that")
+    chat.state("idle")
+    assert chat.ask("memory")["listed"][-1]["kind"] == "project"
+    chat.ask("set_memory", notes=[])

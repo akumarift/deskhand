@@ -58,12 +58,23 @@ def short(name: str) -> str:
 class Library:
     def __init__(self, cfg):
         self.cfg, self.models, self._caps, self._locked = cfg, {}, {}, set()
+        self._seen = {}                              # server -> (when, its models): asked again only after a while
 
-    def refresh(self) -> list:
+    def _offered(self, url, key, fresh):
+        """What this server offers. A server that is down takes seconds to say nothing, so do not ask at every click."""
+        import copy
+        import time
+        when, ms = self._seen.get((url, key), (0, []))
+        if fresh or time.monotonic() - when > (45 if ms else 20):
+            ms = self._probe(url, key)
+            self._seen[(url, key)] = (time.monotonic(), ms)
+        return copy.deepcopy(ms)
+
+    def refresh(self, fresh=False) -> list:
         servers = {u: "" for u in CANDIDATES}
         servers.update({s["url"]: s.get("key", "") for s in self.cfg.servers})
         with ThreadPoolExecutor(8) as pool:
-            found = [m for ms in pool.map(lambda kv: self._probe(*kv), servers.items()) for m in ms]
+            found = [m for ms in pool.map(lambda kv: self._offered(*kv, fresh), servers.items()) for m in ms]
             list(pool.map(self._learn, found))
         if self.cfg.claude_cli and shutil.which("claude"):
             # Not a local model: it runs at Anthropic, through the Claude Code login of this machine's owner.
@@ -79,7 +90,7 @@ class Library:
 
     def get(self, id_: str) -> Model:
         if id_ not in self.models:
-            self.refresh()
+            self.refresh(fresh=True)
         if id_ not in self.models:
             raise ModelError("That model is not available right now. Is its server running?" if id_ else
                              "Pick a model first.")

@@ -71,11 +71,17 @@ Settings has a list of protected files and folders. It starts with the usual pla
 
 ## Notes: what the models learn
 
-Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. They read these notes at the start of every chat, which is how Deskhand gets better at working for you. The model itself is not changed.
+Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. That is how Deskhand gets better at working for you. The model itself is not changed.
 
-- A note is kept only after you allowed it (except in "Never ask").
-- Settings shows all notes. Change or delete any of them, or write your own.
+- A note is kept only after you allowed it (except in "Never ask"). Models are told to save only what would still matter in a month, in another chat.
+- Each chat gets the notes that fit it: your preferences, and whatever matches what the chat is about. The rest stay out of the way.
+- Settings shows all notes, grouped as "About you", "About this machine" and "About projects". Change, move or delete any of them, or write your own. Notes that no chat has needed for a month are marked "(unused)".
+- "Tidy up" lets the chat model propose a cleaner list, with doubles merged and outdated notes gone. Nothing changes until you save it.
 - Notes stay on the machine with the models.
+
+## Speed and memory figures
+
+Under each answer you see how fast the model wrote (tokens per second; a ~ marks an estimate where the server gives no figure) and how long the first word took. Hover over the line to see how fast it read your message. The thin bar under the message box shows how full the model's memory for this chat is; when it turns orange, the oldest messages are about to be, or already are, left out.
 
 ## Updates
 

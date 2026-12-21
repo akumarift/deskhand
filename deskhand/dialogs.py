@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QVBoxLayout, QWidget)
 
 from .link import LinkError, read_invite, write_invite
+from .memory import KINDS
 from .widgets import button, label
 
 
@@ -289,6 +290,30 @@ class MachineDialog(QDialog):
         super().accept()
 
 
+UNUSED = "  (unused)"
+
+
+def notes_text(listed) -> str:
+    """The notes as the owner edits them: a heading for each kind, one note per line."""
+    out = []
+    for kind, title in KINDS.items():
+        mine = [n for n in listed if n.get("kind", "machine") == kind]
+        if mine or kind == "you":
+            out += [title] + [f"- {n['text']}{UNUSED if n.get('stale') else ''}" for n in mine] + [""]
+    return "\n".join(out).strip()
+
+
+def read_notes(text) -> list:
+    titles, kind, out = {t.lower(): k for k, t in KINDS.items()}, "you", []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.lower().rstrip(":") in titles:
+            kind = titles[line.lower().rstrip(":")]
+        elif line:
+            out.append({"kind": kind, "text": line.removesuffix(UNUSED.strip()).lstrip("-• ").strip()})
+    return [n for n in out if n["text"]]
+
+
 class SettingsDialog(QDialog):
     def __init__(self, win, notes=None):
         super().__init__(win)
@@ -327,14 +352,23 @@ class SettingsDialog(QDialog):
                "A command that names one of them is refused, which stops mistakes but not a determined model. ")
             + "A model that uses the mouse and keyboard is told to leave them alone, but only your watching "
             "and the Stop button enforce that. Deskhand's own settings are always protected.", "muted"))
-        self.notes = QPlainTextEdit("\n".join(notes or []))
+        self.win, self.listed = win, notes or []
+        self.notes = QPlainTextEdit(notes_text(self.listed))
         self.notes.setPlaceholderText("Nothing yet. The models add notes as they work for you; you can also write your own.")
-        self.notes.setMinimumHeight(130)
+        self.notes.setMinimumHeight(190)
         self.notes.setStyleSheet(self.protected.styleSheet())
+        self.tidy = button("Tidy up", "", self._tidy, "Let the chat model merge doubles and drop what is out of date. "
+                                                      "You see its list before anything changes.")
+        self.tidy_news = label("", "muted")
         form.addRow(label("What the models have learned", "title"))
         form.addRow(self.notes)
-        form.addRow(label("One note per line. Models save your preferences and what they found out about this "
-                          "machine, and read these notes in every chat. Change or delete anything here.", "muted"))
+        trow = QHBoxLayout()
+        trow.addWidget(self.tidy)
+        trow.addWidget(self.tidy_news, 1)
+        form.addRow(trow)
+        form.addRow(label("One note per line, under the heading it belongs to. Models save your preferences and what "
+                          "they found out, and each chat gets only the notes that fit it. Change, move or delete "
+                          "anything here. \"(unused)\" marks notes no chat has needed for a month.", "muted"))
         form.addRow(label("Guests", "title"))
         form.addRow(label("Invite friends or family to chat with models on this machine, and nothing else.", "muted"))
         form.addRow("", button("Guests…", "", lambda: GuestsDialog(win).exec()))
@@ -347,8 +381,22 @@ class SettingsDialog(QDialog):
         lay.addLayout(form)
         lay.addWidget(box)
 
+    def _tidy(self):
+        self.tidy.setEnabled(False)
+        self.tidy_news.setText("The model is reading your notes…")
+
+        def got(r):
+            self.tidy.setEnabled(True)
+            if r.get("error"):
+                return self.tidy_news.setText(r["error"])
+            before, after = len(self.memory()), len(r["proposal"])
+            self.notes.setPlainText(notes_text(r["proposal"]))
+            self.tidy_news.setText(f"Its proposal: {after} notes instead of {before}. Check it, change what you like, "
+                                   "then Save. Cancel keeps your notes as they were.")
+        self.win.ask("tidy_memory", lambda r: got(r))
+
     def memory(self):
-        return [n.strip() for n in self.notes.toPlainText().splitlines() if n.strip()]
+        return read_notes(self.notes.toPlainText())
 
     def value(self):
         return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),

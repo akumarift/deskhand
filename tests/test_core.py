@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 
 import pytest
@@ -11,6 +12,8 @@ from deskhand.desktop import DesktopError, parse_keys
 from deskhand.library import clean_name, clean_url, is_near, short
 from deskhand.model import Cancelled, Model as Spec, split_thought
 from deskhand.settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, Settings
+
+linux = pytest.mark.skipif(sys.platform == "win32", reason="this part of Deskhand runs on the Linux machine only")
 
 
 def js(action, **kw):
@@ -178,6 +181,7 @@ def test_step_limit():
     assert len(s.did) == 3 and o.states[-1][0] == "failed"
 
 
+@linux
 def test_shell():
     never = lambda: False
     assert shell.run("echo hé; exit 3", never) == "Exit code 3.\nhé"
@@ -306,6 +310,7 @@ def test_clear_message_when_the_model_cannot_see(server, lib):
 
 # ---- protected places ----------------------------------------------------------------------
 
+@linux
 def test_protected_places(tmp_path, monkeypatch):
     from deskhand.tools import Files, ToolError
     monkeypatch.setenv("DESKHAND_HOME", str(tmp_path / "dh"))
@@ -340,21 +345,50 @@ def test_protected_places(tmp_path, monkeypatch):
 
 # ---- notes, files that run by themselves, keys in the clear ------------------------------------
 
+@linux
 def test_memory(tmp_path, monkeypatch):
+    import json
+    from deskhand import memory
     from deskhand.memory import MAX_NOTES, Memory
     monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
     m = Memory()
-    assert m.in_words() == "(none yet)" and m.add("  The owner wants\nshort answers. ") == "Saved as note 1."
-    assert m.add("the owner wants short answers.") == "You already have this note." and m.add(" ") == "Nothing to save."
-    m.add("x" * 900)
-    assert Memory().texts() == ["The owner wants short answers.", "x" * 300]          # kept on disk, cut to size
-    assert m.forget(2).startswith("Forgot: xxx") and m.forget(7) == "There is no note 7."
-    for i in range(MAX_NOTES + 5):
-        m.add(f"fact {i}")
-    assert len(m.texts()) == MAX_NOTES and "Not saved" in m.add("one too many")
-    m.replace(["mine", "mine", "", "The owner wants short answers."])                  # the owner's edit wins
-    assert Memory().in_words() == "1. mine\n2. The owner wants short answers."
+    assert m.in_words() == "(none yet)" and m.add("  The owner wants\nshort answers. ", "you") == "Saved as note 1."
+    for again in ("the owner wants short answers", "THE OWNER WANTS: short answers!!"):
+        assert m.add(again) == "You already have this note."                        # the same note in other clothes
+    assert m.add("On this machine the desktop session is X11 on display :1 without xdotool installed") == "Saved as note 2."
+    assert m.add("The desktop session on this machine is X11 on display :1, without xdotool installed.") == "You already have this note."
+    assert m.add(" ") == "Nothing to save." and m.add("x" * 900, "nonsense") == "Saved as note 3."
+    assert [(n["kind"], len(n["text"])) for n in Memory().notes] == [("you", 30), ("machine", 82), ("machine", 300)]
+    assert m.forget(3).startswith("Forgot: xxx") and m.forget(7) == "There is no note 7."
+    assert m.add("The website project in ~/shop uses pnpm, not npm", "project") == "Saved as note 3."
+
+    # each chat gets the notes that fit it: preferences always, the rest by what the talk is about
+    for i in range(20):
+        m.add(f"Printer number {i} in the office prints on tray {i} only", "machine")
+    shown = m.in_words("please install the dependencies of the shop website with pnpm")
+    assert "1. (about you) The owner wants short answers." in shown and "3. (about projects) The website project" in shown
+    assert "Printer" not in shown and "X11" not in shown and "more notes are about other things" in shown
+    assert "Printer number 7" in m.in_words("why does printer 7 use the wrong tray") and len(m.pick("printer tray office", mark=False)) == 10 and m.pick("printer tray", mark=False)[0]["id"] == 1
+    used = {n["id"]: n["used"] for n in Memory().notes}
+    assert used[3] == 1 and used[1] == 1 and used[2] == 0 and m.pick("pnpm shop") and Memory().notes[2]["used"] == 1   # once per chat
+
+    # what the owner's window gets: everything, with long-unused notes marked
+    monkeypatch.setattr(memory.time, "time", lambda: 9e9)
+    stale = {n["id"]: n["stale"] for n in m.listed()}
+    monkeypatch.undo(); monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
+    assert all(stale.values()) and not any(n["stale"] for n in m.listed())
+
+    for i in range(MAX_NOTES):
+        m.add(f"Completely different fact number {i} about topic {i * 7919}")
+    assert len(m.texts()) == MAX_NOTES and "Not saved" in m.add("one too many unrelated remarks here")
+    m.replace([{"kind": "you", "text": "mine"}, {"kind": "you", "text": "Mine."}, {"kind": "project", "text": ""},
+               "The owner wants short answers."])                                     # the owner's edit wins
+    kept = Memory().notes
+    assert [(n["kind"], n["text"]) for n in kept] == [("you", "mine"), ("you", "The owner wants short answers.")]
+    assert kept[1]["id"] == 1 and kept[1]["used"] == 1 and kept[0]["id"] != 1         # a known note keeps its history
     assert (tmp_path / "memory.json").stat().st_mode & 0o077 == 0
+    (tmp_path / "memory.json").write_text(json.dumps([{"text": "from an older version", "when": 5}, {"nonsense": 1}, 7]))
+    assert Memory().listed() == [{"id": 1, "kind": "machine", "text": "from an older version", "used": 0, "stale": True}]
 
 
 def test_files_that_run_by_themselves(tmp_path):
@@ -463,6 +497,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": out}))
     return exe
 
 
+@linux
 def test_claude_code_as_a_model(fake_claude, lib):
     import json
     from deskhand.library import CLAUDE
@@ -510,6 +545,7 @@ def test_a_long_file_read_in_parts_stays_in_view():
     assert whole(tight, 5) and whole(tight, 4) and "part0" not in tight and "left out" in tight
 
 
+@linux
 def test_review_findings(tmp_path):
     from deskhand.chat import history
     from deskhand.tools import Files, ToolError, find_call
@@ -523,3 +559,30 @@ def test_review_findings(tmp_path):
     assert "a.txt:1" in f.search("a{5}") and "a.txt" in f.search("(ab|a)+")
     text = "<function=nope>\n</function> then <function=read_file>\n<parameter=path>\nx.txt\n</parameter>\n</function>"
     assert find_call(text, ["read_file"])[1:] == ("read_file", {"path": "x.txt"})
+
+
+def test_notes_as_the_owner_edits_them():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from deskhand.dialogs import notes_text, read_notes
+    listed = [{"kind": "machine", "text": "X11 on :1", "stale": True}, {"kind": "you", "text": "Short answers"},
+              {"kind": "project", "text": "shop uses pnpm"}]
+    text = notes_text(listed)
+    assert text == "About you\n- Short answers\n\nAbout this machine\n- X11 on :1  (unused)\n\nAbout projects\n- shop uses pnpm"
+    assert read_notes(text) == [{"kind": "you", "text": "Short answers"}, {"kind": "machine", "text": "X11 on :1"},
+                                {"kind": "project", "text": "shop uses pnpm"}]
+    assert read_notes("loose line\nabout projects:\n• one\n\n- two") == [{"kind": "you", "text": "loose line"},
+                                                                         {"kind": "project", "text": "one"}, {"kind": "project", "text": "two"}]
+    assert notes_text([]) == "About you"
+
+
+def test_servers_are_not_asked_at_every_click(server, lib):
+    lib.add_server(server, "right")
+    asked = []
+    real = lib._probe
+    lib._probe = lambda url, key: asked.append(url) or real(url, key)
+    first = lib.refresh()
+    lib.refresh(); lib.set_options(f"{server}|slot-b", {"nick": "Q"})
+    assert len(asked) <= 1 and [m["label"] for m in lib.refresh()][0] == "Q" and len(first) == 2     # options still apply
+    lib.refresh(fresh=True)
+    assert len(asked) == 2 if not asked[:1] else len(asked) >= 2                                      # "Look again" asks

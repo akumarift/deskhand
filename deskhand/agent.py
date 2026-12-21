@@ -55,6 +55,7 @@ class Hooks:
     def dodge(self): ...                    # move the panel out of the way
     def seen(self, image): ...              # the screen as it is now
     def gate(self): ...                     # hold here while nobody is watching
+    def context(self, share, cut): ...      # how full the model's memory for this chat is; whether old parts fell out
     def blind(self, model): ...             # its server refused a picture: this model cannot see
     def notes(self): return ""             # what the assistant has learned so far, for the screen operator
 

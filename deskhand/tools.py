@@ -32,7 +32,9 @@ TOOLS = {
                    _p(task=("string", "the complete job in words, with everything the operator needs to know")), ["task"]),
     "remember": ("Save one short note for future chats: a lasting preference the owner stated, a correction, or how "
                  "something is done on this computer. Never passwords, keys or other secrets.",
-                 _p(note=("string", "one fact in one sentence")), ["note"]),
+                 _p(note=("string", "one fact in one sentence"),
+                    kind=("string", "you = about the owner and their preferences; machine = how things work on this "
+                                    "computer; project = about one project or folder")), ["note"]),
     "ask_model": ("Ask another AI model on this computer a question and read its answer: for a second opinion, "
                   "a check of your work, or something you do not know.",
                   _p(model=("string", "the model's name"),

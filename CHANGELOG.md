@@ -1,5 +1,14 @@
 # Changes
 
+## 0.8.0
+- Notes: each chat gets only the notes that fit it (your preferences, plus what matches the subject), not all of them. Notes have a kind (about you, this machine, projects), near-doubles are caught, and notes no chat has needed for a month are marked. A "Tidy up" button lets a model propose a cleaner list for you to approve.
+- Figures: time to the first word and how fast the model read your message, next to tokens per second; estimated speeds are marked with ~. A thin bar shows how full the model's memory for the chat is and warns before old messages are left out.
+- An older Deskhand can no longer be installed over a newer one, whatever version the window is that tries.
+- "Use the screen" is greyed out, with the reason, when the screen model cannot see. The menus under the message box no longer cut off their text when the live screen is open.
+- The model list is remembered for a short time, so a server that is down no longer slows every menu.
+- Deskhand always runs from its own folder, never from a "deskhand" folder that happens to be where you start it.
+- Tests that need Linux are skipped on Windows.
+
 ## 0.7.3
 - Found by testing the real window on a Linux desktop and by a code review done with a local model through Deskhand itself:
   - A model that reads a long file in parts keeps the earlier parts in view while there is room (it used to re-read them in a loop).

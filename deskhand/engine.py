@@ -201,6 +201,10 @@ class Job(Hooks):
     def notes(self):
         return "\n".join(f"- {t}" for t in self.e.memory.texts())
 
+    def context(self, share, cut):
+        self.chat["full"] = [round(share, 2), bool(cut)]
+        self.e.tell({"ev": "context", "chat": self.chat["id"], "share": round(share, 2), "cut": bool(cut)})
+
     def blind(self, model):
         """Whatever the settings said, the server will not take pictures for this model: write that down."""
         model.vision = False
@@ -488,11 +492,34 @@ class Engine:
             self.tell({"ev": "models", "models": self.lib.refresh()})
 
     def op_memory(self, v, **_):
-        return {"notes": self.memory.texts()}
+        return {"notes": self.memory.texts(), "listed": self.memory.listed()}
 
     def op_set_memory(self, v, notes, **_):
         self.memory.replace(notes if isinstance(notes, list) else [])
-        return {"notes": self.memory.texts()}
+        return {"notes": self.memory.texts(), "listed": self.memory.listed()}
+
+    def op_tidy_memory(self, v, **_):
+        """A model proposes a cleaner list: duplicates merged, outdated notes gone. Nothing changes until the owner saves it."""
+        from .memory import KINDS
+        notes = self.memory.listed()
+        if len(notes) < 2:
+            return {"proposal": notes}
+        model = self.lib.get(self.cfg.model)
+        ask = ("These are notes an AI assistant keeps about its owner, the owner's computer and projects. Tidy the list: "
+               "merge notes that say the same, drop ones that contradict a newer one or only mattered for one finished "
+               "task, keep everything else word for word. Do not invent anything. Answer with a JSON list only, each "
+               'entry {"kind": "you" | "machine" | "project", "text": "..."}.\n\n'
+               + json.dumps([{"kind": n["kind"], "text": n["text"]} for n in notes], ensure_ascii=False, indent=1))
+        r = Client(model).chat([{"role": "user", "content": ask}], lambda: False, lambda *a: None)
+        found = re.search(r"\[.*\]", r.text, re.S)
+        try:
+            out = [{"kind": n["kind"] if n.get("kind") in KINDS else "machine", "text": " ".join(str(n["text"]).split())}
+                   for n in json.loads(found[0]) if isinstance(n, dict) and str(n.get("text", "")).strip()]
+        except (TypeError, ValueError, KeyError):
+            raise ModelError(f"{model.label} did not answer with a list. Try again, or tidy the notes by hand.") from None
+        if len(out) > len(notes):
+            raise ModelError(f"{model.label} added notes instead of tidying. Nothing was changed.")
+        return {"proposal": out}
 
     def op_guests(self, v, **_):
         return {"guests": self.cfg.guests}
@@ -520,8 +547,8 @@ class Engine:
                     pass
         return {"guests": self.cfg.guests}
 
-    def op_models(self, v, **_):
-        return {"models": self.lib.refresh()}
+    def op_models(self, v, fresh=False, **_):
+        return {"models": self.lib.refresh(bool(fresh))}
 
     def op_model_options(self, v, id, options, **_):
         self.tell({"ev": "models", "models": self.lib.set_options(id, options)})
@@ -557,7 +584,7 @@ class Engine:
                 self.adding = False
             self.tell({"ev": "added", "text": text, "bad": bad})
             if not bad:
-                self.tell({"ev": "models", "models": self.lib.refresh()})
+                self.tell({"ev": "models", "models": self.lib.refresh(fresh=True)})
         threading.Thread(target=work, daemon=True).start()
 
     def op_cancel_add(self, v, **_):
@@ -567,7 +594,7 @@ class Engine:
         self.cfg.servers = [s for s in self.cfg.servers if s["url"] != url]
         self.cfg.save()
         self.tell({"ev": "settings", "settings": self._settings()})
-        self.tell({"ev": "models", "models": self.lib.refresh()})
+        self.tell({"ev": "models", "models": self.lib.refresh(fresh=True)})
 
     def _chat(self, id):
         if id not in self.chats.all:
@@ -711,7 +738,7 @@ class Engine:
                         break                        # not ours: close the connection without fuss
                     op, rid = req.pop("op"), req.pop("re", None)
                     # Slow ones get their own thread so Stop is always heard.
-                    if op in ("models", "find_gguf", "model_options", "forget_server", "send"):
+                    if op in ("models", "find_gguf", "model_options", "forget_server", "send", "tidy_memory"):
                         threading.Thread(target=self._do, args=(v, op, rid, req), daemon=True).start()
                     else:
                         self._do(v, op, rid, req)
@@ -810,7 +837,7 @@ def dial(start=True) -> socket.socket:
         log = open(os.open(data_dir() / "engine.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)}
         subprocess.Popen([sys.executable, "-m", "deskhand", "engine"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True, env=env, cwd=Path.home())
+                         start_new_session=True, env=env, cwd=Path(__file__).parent.parent)   # never a stray "deskhand" folder
         for _ in range(100):
             time.sleep(0.1)
             if s := attempt():
