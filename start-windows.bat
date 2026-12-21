@@ -14,7 +14,7 @@ if not defined PY (
 )
 echo Setting up Deskhand. This happens only once and takes a few minutes.
 %PY% -m venv venv || goto failed
-venv\Scripts\python -m pip install --quiet --disable-pip-version-check PySide6-Essentials paramiko pillow requests || goto failed
+venv\Scripts\python -m pip install --quiet --disable-pip-version-check PySide6-Essentials paramiko pillow requests mss pynput || goto failed
 echo ok> venv\ready
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Deskhand.lnk'); $s.TargetPath=(Resolve-Path 'venv\Scripts\pythonw.exe').Path; $s.Arguments='-m deskhand'; $s.WorkingDirectory=(Get-Location).Path; $s.Save()"
 :run

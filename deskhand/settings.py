@@ -93,6 +93,7 @@ class ViewerSettings(_Stored):
     FILE = "viewer.json"
     machines: list = field(default_factory=list)  # [{"name", "host", "user", "port", "key"}]
     last: str = ""
+    hands: list = field(default_factory=list)     # machines whose models may work on THIS computer's screen
 
 
 def menu_models(models: list, screen: bool = False) -> list:

@@ -89,6 +89,7 @@ class Main(QWidget):
         self.setObjectName("main")
         self.setWindowTitle(f"Deskhand {__version__}")
         self.retries, self.opening = 0, ""           # automatic tries to get a lost connection back
+        self.me, self.hosting, self.here, self.hands, self.hotkey = "", False, False, None, None   # work on THIS computer
         area = self.screen().availableGeometry()
         self.resize(min(1360, area.width() - 60), min(860, area.height() - 60))
         self.setMinimumSize(760, 520)
@@ -213,6 +214,8 @@ class Main(QWidget):
             self.mode.addItem(t, v)
             self.mode.setItemData(self.mode.count() - 1, tip, Qt.ToolTipRole)
         self.mode.activated.connect(self._choose_mode)
+        self.where_btn = button("", "", self._pick_where, "Which screen the models work on: the machine with the "
+                                "models, or the computer this window is on.")
         self.use = button("Use the screen", "", lambda: self.send("screen"),
                           "Send this straight to the screen: the model works with mouse and keyboard until it is done.")
         self.go = button("Send", "go", lambda: self.send())
@@ -230,6 +233,7 @@ class Main(QWidget):
         send.setSpacing(6)
         send.addWidget(self.go)
         send.addWidget(self.use)
+        send.addWidget(self.where_btn)
         send.addWidget(self.clip_btn)
         write = QHBoxLayout()
         write.setSpacing(10)
@@ -338,6 +342,7 @@ class Main(QWidget):
             self.link.close()
         if self.small.isChecked():
             self.small.setChecked(False)
+        self.here = self.hosting = False             # lending this computer is chosen anew for each connection
         self.link, self.chat, self.models, self.guest, self.states = None, {}, [], "", {}
         self.state = dict(IDLE)
         self._come_back()
@@ -380,7 +385,70 @@ class Main(QWidget):
         got.start()
         self.ask("hello", self._welcome, local=self.local)
 
+    # ---- this computer as the screen a model works on ---------------------------------------
+    def _pick_where(self):
+        """Which screen "Use the screen" means: the machine with the models, or the computer this window is on."""
+        if self.here:
+            self.here = False
+            return self._sync()
+        from . import hands
+        need = hands.missing()
+        if need:
+            if not confirm(self, "To let a model work on this computer, Deskhand needs two small extra parts here "
+                                 f"({' and '.join(need)}). Install them now? It takes a minute.", "Install"):
+                return
+            self.where_btn.setEnabled(False)
+            self.where_btn.setText("Installing…")
+
+            def work():
+                import subprocess
+                r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *need],
+                                   capture_output=True, text=True)
+                self.post.call.emit(lambda: (self.where_btn.setEnabled(True), self._sync(),
+                                             self._pick_where() if r.returncode == 0 else
+                                             self._warn("That did not install: " + (r.stderr or r.stdout).strip()[-300:])))
+            return threading.Thread(target=work, daemon=True).start()
+        if self.where not in self.cfg.hands:
+            if not confirm(self, f"Let models on {self.where} see this computer's screen and use its mouse and keyboard?\n\n"
+                                 "They can then do here whatever you could do by hand. A small panel with Stop stays on "
+                                 "top while they work, and Ctrl+Shift+F12 stops them from anywhere. Screenshots of this "
+                                 f"screen go to {self.where}, and further if a chosen model runs elsewhere.\n\n"
+                                 "You can switch this off again with the same button.", "Allow"):
+                return
+            self.cfg.hands = self.cfg.hands + [self.where]
+            self.cfg.save()
+        self.here = True
+        self._sync()
+
+    def _lend_hands(self, e):
+        """The engine asks this computer for a screenshot or a click. Done off the window's own thread."""
+        def reply(**r):
+            if self.link:
+                self.link.ask("hands_done", n=e["n"], **r)
+        if not (self.here and self.where in self.cfg.hands and not self.guest):
+            return reply(ok=False, error="The owner has not allowed work on that computer's screen. In its Deskhand "
+                                         "window, switch the screen button to \"this PC\".")
+
+        def work():
+            try:
+                if self.hands is None:
+                    from . import hands
+                    self.hands = hands.Hands()
+                    try:                             # the way to stop it from anywhere on this computer
+                        from pynput.keyboard import GlobalHotKeys
+                        self.hotkey = GlobalHotKeys({"<ctrl>+<shift>+<f12>": lambda: self.post.call.emit(
+                            lambda: self.ask("stop", id=self._screen_chat()))})
+                        self.hotkey.daemon = True
+                        self.hotkey.start()
+                    except Exception:
+                        pass
+                reply(ok=True, result=self.hands.do(e["do"], e.get("a") or {}))
+            except Exception as err:
+                reply(ok=False, error=f"{type(err).__name__}: {err}"[:300])
+        threading.Thread(target=work, daemon=True).start()
+
     def _welcome(self, r):
+        self.me = r.get("me", "")
         QTimer.singleShot(20000, lambda: setattr(self, "retries", 0) if self.link else None)   # it held: start counting anew
         self.settings, self.guest = r["settings"], r.get("guest", "")
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
@@ -729,7 +797,7 @@ class Main(QWidget):
             elif picture:
                 self._attach(None)
         self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind,
-                 **({"picture": picture} if picture else {}))
+                 **({"picture": picture} if picture else {}), **({"where": "window"} if self.here and not self.local else {}))
 
     def _answer(self, kind):
         self.allow.hide()
@@ -755,7 +823,8 @@ class Main(QWidget):
                 self.states[e["chat"]] = e
             if mine:
                 self._on_state(e)
-            elif self.local and e["screen"] and e["name"] != "idle" and self.state["name"] == "idle" \
+            elif (self.local or (e.get("host") and e["host"] == self.me)) and e["screen"] and e["name"] != "idle" \
+                    and self.state["name"] == "idle" \
                     and self.opening != e["chat"]:
                 self.opening = e["chat"]             # the screen is being used: show the chat that does it, once
                 self.open_chat(e["chat"])
@@ -764,6 +833,8 @@ class Main(QWidget):
             self.fills[e["chat"]] = (e["share"], e["cut"])
             if mine:
                 self._show_fill()
+        elif ev == "hands":
+            self._lend_hands(e)
         elif ev == "point":
             self._point(e)
         elif ev == "dodge":
@@ -834,11 +905,12 @@ class Main(QWidget):
         self.state = s
         name, mine = s["name"], self._mine()
         on_screen = s["screen"] and name in ("starting", "looking", "thinking", "acting", "waiting")
-        if self.local and on_screen:
+        self.hosting = bool(on_screen and s.get("host") and s["host"] == self.me)    # it is this computer's screen
+        if (self.local or self.hosting) and on_screen:
             self._step_aside(s)
         else:
             self._come_back()
-            if on_screen and mine and not self.local and not self.watch.isChecked():
+            if on_screen and mine and not self.local and not self.watch.isChecked() and not self.small.isChecked():
                 self.watch.setChecked(True)
         self._sync()
         self._tick()
@@ -857,6 +929,9 @@ class Main(QWidget):
         self.watch.setVisible(up and not self.guest)
         self.team.setEnabled(up and name == "idle")
         self.small.setVisible(up and not self.guest and not self.local)   # on the machine itself the step panel does this job
+        self.where_btn.setVisible(up and not self.guest and not self.local)
+        self.where_btn.setEnabled(name == "idle")
+        self.where_btn.setText("On: this PC" if self.here else f"On: {clip(self.where, 14)}")
         for w in (self.use, self.mode, self.screen_model, self.team, self.models_btn, self.set_btn):
             w.setVisible(not self.guest)             # a guest chats; the rest belongs to the owner of the machine
         eyes = next((m for m in self.models if m["id"] == (self.chat.get("screen_model") or self.chat.get("model"))), None)
@@ -1001,7 +1076,7 @@ class Main(QWidget):
 
     def _point(self, e):
         (self.mini.live if self.mini.isVisible() else self.live).point(e["points"], e["size"], e.get("who", ""))
-        if not self.local:
+        if not (self.local or self.hosting):
             return
         self.origin = e["origin"]
         s = self._screen()                       # the engine counts real pixels, Qt counts scaled ones
@@ -1019,7 +1094,7 @@ class Main(QWidget):
         self.ask("ack", n=e["ack"])
 
     def _track_panel(self):
-        if not (self.local and self.panel.isVisible()):
+        if not ((self.local or self.hosting) and self.panel.isVisible()):
             return
         s, g = self._screen(), self.panel.frameGeometry()
         if not s.geometry().intersects(g):           # on the other monitor: not in the model's picture, nothing to hide

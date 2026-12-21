@@ -3,6 +3,7 @@ directly on this machine or through SSH. It never opens a network port."""
 import base64
 import fcntl
 import io
+import itertools
 import json
 import os
 import queue
@@ -99,6 +100,7 @@ class Viewer:
         self.rect, self.acked = None, 0
         self.gone = False
         self.guest, self.known = None, False     # None: the owner. A name: that guest, for good.
+        self.id, self.calls, self.hands = uuid.uuid4().hex[:8], {}, None    # for work on this window's own computer
         threading.Thread(target=self._write, daemon=True).start()
 
     def send(self, msg):
@@ -112,6 +114,62 @@ class Viewer:
             pass
 
 
+class RemoteDesktop:
+    """The screen of the computer a window runs on, for example the owner's Windows PC, worked through that window:
+    the engine asks, the window takes the screenshot or makes the click there and answers."""
+    can_read_mouse = True
+
+    def __init__(self, viewer):
+        self.v, self._n = viewer, itertools.count(1)
+        info = self._call("info", limit=20)
+        self.size, self.left, self.top = tuple(info["size"]), info["left"], info["top"]
+        self.os = str(info.get("os") or "Windows")
+
+    def _call(self, do, limit=30, **a):
+        n, box = next(self._n), [threading.Event(), None]
+        self.v.calls[n] = box
+        self.v.send({"ev": "hands", "n": n, "do": do, "a": a})
+        end = time.monotonic() + limit
+        try:
+            while not box[0].wait(0.2):
+                if self.v.gone:
+                    raise DesktopError("The window on that computer was closed, so its screen cannot be used any more.")
+                if time.monotonic() > end:
+                    raise DesktopError("That computer did not answer in time.")
+        finally:
+            self.v.calls.pop(n, None)
+        r = box[1] or {}
+        if not r.get("ok"):
+            raise DesktopError(str(r.get("error") or "That computer could not do it."))
+        return r.get("result")
+
+    def capture(self):
+        r = self._call("capture", quality=90)
+        return Image.open(io.BytesIO(base64.b64decode(r["image"]))).convert("RGB")
+
+    def position(self):
+        p = self._call("position")
+        return (p[0], p[1]) if p else None
+
+    def move(self, x, y):
+        self._call("move", x=x, y=y)
+
+    def click(self, x, y, button="left", count=1):
+        self._call("click", x=x, y=y, button=button, count=count)
+
+    def drag(self, x, y, x2, y2):
+        self._call("drag", x=x, y=y, x2=x2, y2=y2)
+
+    def scroll(self, x, y, direction, amount):
+        self._call("scroll", x=x, y=y, direction=direction, amount=amount)
+
+    def press(self, combo):
+        self._call("press", combo=combo)
+
+    def type(self, text, interrupted=None):
+        self._call("type", limit=180, text=text)
+
+
 class Job(Hooks):
     """Connects one running agent to its chat and to every window."""
 
@@ -119,6 +177,7 @@ class Job(Hooks):
         self.e, self.chat, self.agent, self.on_screen = engine, chat, None, False
         self.cards, self.last_stream = {}, 0.0
         self.who, self.began, self.before = "", 0.0, 0      # who holds the mouse; when and where this answer began
+        self.host, self.desk = None, None                   # the window whose own computer is worked on, and that screen
 
     def add(self, item):
         self.chat["items"].append(item)
@@ -153,6 +212,16 @@ class Job(Hooks):
         if not on:
             self.e.free_screen(self)
         self.on_screen, self.cards = on, {}
+        self.hosting(on)
+
+    def hosting(self, on):
+        """While a window's own computer is worked on, that window is the one sitting on the screen in use."""
+        if self.host is not None:
+            if on and not hasattr(self.host, "was_local"):
+                self.host.was_local, self.host.local = self.host.local, True
+            elif not on and hasattr(self.host, "was_local"):
+                self.host.local = self.host.was_local
+                del self.host.was_local
 
     def state(self, name, detail=""):
         final = name in ("done", "failed", "stopped")
@@ -163,6 +232,7 @@ class Job(Hooks):
                 self.add({"t": "note", "text": detail, "bad": name == "failed"})
             self.on_screen = False
             self.e.free_screen(self)
+            self.hosting(False)
             self.stream("", "")
         elif name == "asking":
             self.add({"t": "text", "text": detail, "model": ""})
@@ -182,7 +252,7 @@ class Job(Hooks):
             self.cards[s.number] = self.add(item)
 
     def point(self, points):
-        d = self.e.desktop
+        d = self.desk or self.e.desktop
         self.e.tell_and_wait({"ev": "point", "points": [list(p) for p in points], "who": self.who,
                               "size": list(d.size) if d else [1, 1], "origin": [d.left, d.top] if d else [0, 0]})
         if not points and any(v.local for v in self.e.viewers):
@@ -400,7 +470,8 @@ class Engine:
 
     def set_state(self, name, detail, job):
         id_ = job.chat["id"]
-        now = {"ev": "state", "name": name, "detail": detail, "chat": id_, "screen": job.on_screen}
+        now = {"ev": "state", "name": name, "detail": detail, "chat": id_, "screen": job.on_screen,
+               "host": job.host.id if job.host is not None and job.on_screen else ""}
         with self.lock:
             if name == "idle":
                 self.jobs.pop(id_, None)
@@ -470,7 +541,7 @@ class Engine:
     # ---- requests ---------------------------------------------------------------------
     def op_hello(self, v, local=False, **_):
         v.local = bool(local)
-        return {"version": __version__, "host": socket.gethostname(), "settings": self._settings(),
+        return {"version": __version__, "host": socket.gethostname(), "settings": self._settings(), "me": v.id,
                 "chats": self.chats.list(), "states": list(self.states.values()), "busy": bool(self.jobs),
                 "state": next(iter(self.states.values()), {"ev": "state", "name": "idle", "detail": "", "chat": "",
                                                            "screen": False})}
@@ -638,7 +709,12 @@ class Engine:
             self.chats.save(c)
         self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
 
-    def op_send(self, v, id, text, kind="chat", picture=None, **_):
+    def op_hands_done(self, v, n, ok=False, result=None, error="", **_):
+        if box := v.calls.get(n):
+            box[1] = {"ok": bool(ok), "result": result, "error": error}
+            box[0].set()
+
+    def op_send(self, v, id, text, kind="chat", picture=None, where="", **_):
         c, text = self._chat(id), text.strip()
         if not text and picture:
             text = "Look at this picture."
@@ -660,19 +736,26 @@ class Engine:
             model = self.lib.get(c["model"])
             screen_model = self.lib.get(c["screen_model"]) if c["screen_model"] else model
             job = Job(self, c)
+            if where == "window" and v is not None:      # work on the computer this window runs on, not on this machine
+                job.host = v
+
+            def screen():
+                job.desk = RemoteDesktop(job.host) if job.host is not None else self.screen()
+                return job.desk
             if kind == "screen":
                 if screen_model.vision is False:
                     raise ModelError(f"{screen_model.label} cannot see pictures, so it cannot use the screen. "
                                      "Choose a screen model that can.")
-                job.agent = Agent(text, Client(screen_model), self.screen(), self.cfg, job)
+                job.agent = Agent(text, Client(screen_model), screen(), self.cfg, job)
                 if not self.take_screen(job):
                     raise ModelError("Another chat is using the screen right now. Wait for it to finish, or stop it.")
                 job.on_screen, job.who = True, screen_model.label
+                job.hosting(True)
             elif partners := [self.lib.get(p) for p in c.get("partners", []) if p != c["model"]]:
                 job.agent = Talk(c["items"], [Client(m) for m in [model, *partners]], self.cfg, job)
             else:
                 helpers = {m.label: m for m in self.lib.models.values() if not m.hidden and m.id != model.id}
-                job.agent = ChatAgent(c["items"], c["folder"], Client(model), Client(screen_model), self.screen,
+                job.agent = ChatAgent(c["items"], c["folder"], Client(model), Client(screen_model), screen,
                                       self.cfg, job, memory=self.memory, helpers=helpers)
             self.jobs[id] = job
         if c["title"] == "New chat":
@@ -755,6 +838,7 @@ class Engine:
             if v in self.viewers:
                 self.viewers.remove(v)
             self.quiet_since = time.monotonic()
+            v.gone = True                            # ends anything waiting for this window's hands
             v.send(None)
             conn.close()
 

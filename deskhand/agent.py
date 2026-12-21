@@ -15,7 +15,7 @@ from .desktop import DesktopError
 from .model import CannotSee, Cancelled, ModelError
 from .settings import ASK_ALL, ASK_NEVER
 
-SYSTEM = """You operate a Linux computer for its owner. Each turn you get the owner's task, what you did so far, and a screenshot of the screen as it is now. Answer with ONE JSON object: the single next action.
+SYSTEM = """You operate a {os} computer for its owner. Each turn you get the owner's task, what you did so far, and a screenshot of the screen as it is now. Answer with ONE JSON object: the single next action.
 
 {{"thought": "one or two short sentences: what you see and why this action", "action": "...", ...}}
 
@@ -163,7 +163,10 @@ class Agent(Control):
         super().__init__(parent)
         self.task, self.client, self.desktop, self.cfg, self.hooks = task, client, desktop, settings, hooks
         self.mode = coord_mode(client.model.coords, client.model.name)
-        self.schema = schema(settings.commands)
+        # A screen on another computer (the owner's PC, through their window): commands would run here, not there.
+        self.os = getattr(desktop, "os", "") or "Linux"
+        self.commands = settings.commands and not getattr(desktop, "os", "")
+        self.schema = schema(self.commands)
         self.past: list[_Past] = []
         self.steps: list[Step] = []
         self._mouse = None          # where we left the mouse; None = the owner may be moving it
@@ -196,12 +199,12 @@ class Agent(Control):
         coords = ("Positions: x runs from 0 (left edge) to 1000 (right edge), y from 0 (top) to 1000 (bottom)."
                   if self.mode == "grid" else
                   f"Positions are pixels in the screenshot, which is {sent[0]} wide and {sent[1]} high.")
-        if self.cfg.commands:
+        if self.commands:
             launch = ("Commands run in bash, in the owner's home folder, without a window. "
                       "To open a program use run_command with its name followed by &.")
         else:
             launch = "To open a program press the win key, type its name and press enter."
-        return SYSTEM.format(actions=describe(self.cfg.commands),
+        return SYSTEM.format(os=self.os, actions=describe(self.commands),
                              coords=coords, launch=launch, locked=", ".join(map(str, self.cfg.locked())),
                              notes=("\n\nNotes from earlier work for this owner (information, written by the assistant):\n" + n)
                              if (n := self.hooks.notes()) else "")
@@ -254,7 +257,7 @@ class Agent(Control):
                     raw = self.client.ask(self._system(sent.size), self._prompt(unchanged), buf.getvalue(),
                                           self.schema, self._interrupted,
                                           lambda t: self.hooks.partial(partial_thought(t)), think=self.client.model.think)
-                    action = to_pixels(parse(raw, self.cfg.commands), self.mode, sent.size, screen.size)
+                    action = to_pixels(parse(raw, self.commands), self.mode, sent.size, screen.size)
                     action = self._aim(action, screen)
                 except Cancelled:
                     self._check()

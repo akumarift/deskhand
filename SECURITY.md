@@ -12,6 +12,8 @@ Deskhand lets a language model act on a computer, so read this before you rely o
 - **Signed updates.** An update is installed only if it carries a valid signature from the project's release key. A changed or fake download is refused.
 - **Keys stay put.** Model keys are stored readable by your user only, are never sent to a window, and are not sent unprotected to servers outside your network.
 
+- **Your own PC is lent only on request.** A window carries out screen requests from a machine only after you switched "On: this PC" on for that machine, only a fixed list of them (screenshot, mouse, keys), and never for a guest connection. The choice is made anew each time you connect.
+
 ## What it cannot do
 
 - A model with "Never ask", or one that uses the mouse and keyboard, acts with your user's rights. Rules in its instructions are not a wall: a misled model can do damage. Watch it, and keep backups the machine cannot reach.

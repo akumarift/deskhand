@@ -1,5 +1,10 @@
 # Changes
 
+## 0.9.0
+- Models can work on the computer the window runs on, for example your Windows PC, not only on the machine with the models. A new button under "Use the screen" switches between the two ("On: this PC"). It is off until you allow it for that machine; a panel with Stop stays on top while a model works, and Ctrl+Shift+F12 stops it.
+  - Tested on Linux, where the window lent its own desktop and a model finished a task through it. Not yet tried on a real Windows PC.
+  - On Windows this needs two small extra parts (mss, pynput); the window offers to install them the first time.
+
 ## 0.8.3
 - "Small panel": Deskhand shrinks to a small window that stays on top, with the live screen, what the model is doing and a Stop button. It also appears by itself when you minimise Deskhand while a model is using the screen.
 - With two monitors, the small panel and the step panel go to the monitor the model is not working on.

@@ -459,3 +459,73 @@ def test_figures_context_and_tidy(chat):
     chat.state("idle")
     assert chat.ask("memory")["listed"][-1]["kind"] == "project"
     chat.ask("set_memory", notes=[])
+
+
+# ---- a model works on the computer the window runs on (the owner's own PC) -----------------------------
+
+class HostWin:
+    """A window that lends its own computer's screen: it answers the engine's requests with a pretend screen."""
+    def __init__(self, allow=True):
+        import base64, io, socket
+        from PIL import Image
+        from deskhand.engine import dial
+        from deskhand.link import Link
+        self.news, self.did, self.allow = queue.Queue(), [], allow
+        buf = io.BytesIO(); Image.new("RGB", (800, 600), (30, 60, 90)).save(buf, "JPEG")
+        self.shot = base64.b64encode(buf.getvalue()).decode()
+        s = dial()
+        self.link = Link(s.makefile("r", encoding="utf-8"), s.sendall, lambda: s.shutdown(socket.SHUT_RDWR), self.on_event)
+        self.link.start()
+        self.hello = self.ask("hello", local=False)
+
+    def on_event(self, e):
+        if e.get("ev") != "hands":
+            return self.news.put(e)
+        self.did.append((e["do"], e["a"]))
+        if not self.allow:
+            return self.link.ask("hands_done", n=e["n"], ok=False, error="The owner has not allowed this on that computer.")
+        result = {"info": {"size": [800, 600], "left": 0, "top": 0, "os": "Windows"},
+                  "capture": {"image": self.shot, "size": [800, 600]}, "position": [5, 5]}.get(e["do"])
+        self.link.ask("hands_done", n=e["n"], ok=True, result=result)
+
+    ask, until = Win.ask, Win.until
+    def state(self, name): return self.until(lambda e: e["ev"] == "state" and e["name"] == name)
+
+
+def test_a_model_works_on_the_windows_own_computer(chat):
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    chat.ask("settings", change={"mode": "ask_never"})
+    h = HostWin()
+    c = h.ask("new_chat")["chat"]["id"]
+    h.ask("set_chat", id=c, change={"model": QWEN})
+    script({"text": {"thought": "t", "action": "click", "target": "the OK button", "x": 500, "y": 500}},
+           {"text": {"thought": "t", "action": "type", "text": "hello"}}, {"text": {"thought": "t", "action": "key", "keys": "ctrl+s"}},
+           {"text": {"thought": "t", "action": "run_command", "command": "touch /tmp/should-not-run-here"}},
+           {"text": {"thought": "t", "action": "done", "text": "Saved on your PC."}})
+    assert "error" not in h.ask("send", id=c, text="save the file", kind="screen", where="window")
+    states = h.until(lambda e: e["ev"] == "state" and e["name"] == "idle", 30)
+    on_screen = [e for e in states if e["ev"] == "state" and e.get("screen")]
+    assert on_screen and all(e["host"] == h.hello["me"] for e in on_screen)              # this window knows it is its own screen
+    names = [d[0] for d in h.did]
+    assert names[0] == "info" and "capture" in names and ("click", {"x": 400, "y": 300, "button": "left", "count": 1}) in h.did
+    assert ("type", {"text": "hello"}) in h.did and ("press", {"combo": "ctrl+s"}) in h.did
+    first = seen()[0]["messages"][0]["content"]
+    assert "You operate a Windows computer" in first and "run_command" not in first        # commands would run on the wrong machine
+    items = h.ask("open_chat", id=c)["chat"]["items"]
+    assert items[-1]["text"] == "Saved on your PC." and "Click the OK button" in [i.get("label") for i in items]
+    # a window that has not been allowed answers no, and the job says so instead of hanging
+    h.allow = False
+    script({"text": {"thought": "t", "action": "done", "text": "x"}})
+    r = h.ask("send", id=c, text="again", kind="screen", where="window")
+    assert "not allowed this" in r.get("error", "") or "not allowed this" in json.dumps(h.until(lambda e: e["ev"] == "state" and e["name"] == "idle", 30))
+    # and when the window goes away in the middle, the job ends with a clear message
+    h.allow = True
+    script({"text": {"thought": "t", "action": "wait", "seconds": 3}}, {"text": {"thought": "t", "action": "done", "text": "x"}})
+    h.ask("send", id=c, text="wait a bit", kind="screen", where="window")
+    h.until(lambda e: e["ev"] == "state" and e["name"] == "acting", 30)
+    while not chat.news.empty():
+        chat.news.get()                                  # what the first window heard about the earlier jobs
+    h.link.close()
+    chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == c, 30)
+    note = chat.ask("open_chat", id=c)["chat"]["items"][-1]
+    assert note["t"] == "note" and "window on that computer was closed" in note["text"]
