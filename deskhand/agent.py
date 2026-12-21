@@ -12,7 +12,7 @@ from PIL import Image, ImageChops
 from . import shell
 from .actions import Action, BadAction, coord_mode, describe, parse, schema, to_pixels
 from .desktop import DesktopError
-from .model import Cancelled, ModelError
+from .model import CannotSee, Cancelled, ModelError
 from .settings import ASK_ALL, ASK_NEVER
 
 SYSTEM = """You operate a Linux computer for its owner. Each turn you get the owner's task, what you did so far, and a screenshot of the screen as it is now. Answer with ONE JSON object: the single next action.
@@ -55,6 +55,7 @@ class Hooks:
     def dodge(self): ...                    # move the panel out of the way
     def seen(self, image): ...              # the screen as it is now
     def gate(self): ...                     # hold here while nobody is watching
+    def blind(self, model): ...             # its server refused a picture: this model cannot see
     def notes(self): return ""             # what the assistant has learned so far, for the screen operator
 
 
@@ -137,8 +138,11 @@ class Control(threading.Thread):
             time.sleep(min(0.05, left))
 
     def _wait_for(self, *kinds, pausable=True):
-        while not self._inbox.empty():          # drop clicks meant for an earlier question
-            self._inbox.get_nowait()
+        while True:                             # drop clicks meant for an earlier question
+            try:
+                self._inbox.get_nowait()
+            except queue.Empty:
+                break
         while True:
             if pausable:
                 self._check()
@@ -215,6 +219,8 @@ class Agent(Control):
         except _Stopped:
             self.hooks.state("stopped", "Stopped. Nothing more will happen.")
         except (ModelError, DesktopError) as e:
+            if isinstance(e, CannotSee):
+                self.hooks.blind(self.client.model)
             self.hooks.state("failed", str(e))
         except Exception as e:
             self.hooks.state("failed", f"Something went wrong: {type(e).__name__}: {e}")
@@ -223,7 +229,7 @@ class Agent(Control):
 
     def work(self):
         """Run to the end in the calling thread. Returns (finished, what it reports)."""
-        before, bad = None, 0
+        before, bad, dodged = None, 0, 0
         self._sleep(0.8)                        # let our own window disappear
         while len(self.steps) < self.cfg.max_steps:
             step = None
@@ -260,6 +266,10 @@ class Agent(Control):
                 bad = 0
                 step.action = action
                 if self._on_panel(action):
+                    dodged += 1
+                    if dodged > 6:                       # it would go on for ever, a paid answer at a time
+                        raise ModelError("The model keeps aiming at your control panel instead of the task. "
+                                         "Try another model, or move the panel away from what it should click.")
                     self.hooks.dodge()
                     self.past.append(_Past("You aimed at the owner's control panel, so nothing was done.",
                                            "The panel has moved. Look at the new screenshot."))

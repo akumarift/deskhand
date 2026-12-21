@@ -201,6 +201,12 @@ class Job(Hooks):
     def notes(self):
         return "\n".join(f"- {t}" for t in self.e.memory.texts())
 
+    def blind(self, model):
+        """Whatever the settings said, the server will not take pictures for this model: write that down."""
+        model.vision = False
+        if hasattr(self.e, "lib") and model.kind != "claude":
+            self.e.tell({"ev": "models", "models": self.e.lib.set_options(model.id, {"vision": False})})
+
     def gate(self):
         """With no window connected nobody could stop it, so wait for one."""
         while not self.e.watchers() and not self.agent._interrupted():
@@ -408,9 +414,10 @@ class Engine:
                 self.screen_job = None
 
     def screen(self):
-        if self.desktop is None:
-            self.desktop = open_desktop()
-        return self.desktop
+        with self.lock:                           # asked for by chats and by the live picture at the same time
+            if self.desktop is None:
+                self.desktop = open_desktop()
+            return self.desktop
 
     def frame(self, img, viewers=None):
         ready = [v for v in viewers or list(self.viewers) if v.watch and not v.frame_out]
@@ -527,7 +534,7 @@ class Engine:
             if self.adding:
                 raise ModelError("Another model is still being added.")
             self.adding = True
-        self.cancel_add.clear()
+            self.cancel_add.clear()
 
         def progress(text, share):
             self.tell({"ev": "adding", "text": text, "share": share})
@@ -673,6 +680,9 @@ class Engine:
     def op_stop(self, v=None, id=None, **_):
         for job in self._picked(id):
             job.agent.stop()
+        if id is None:                            # "stop everything" (the hotkey, quitting) means the guests' chats too
+            for side in list(self.sides.values()):
+                side.op_stop()
 
     def op_watch(self, v, on, **_):
         v.watch, v.frame_out, self.last_frame = bool(on), False, None
@@ -697,6 +707,8 @@ class Engine:
             with conn.makefile("r", encoding="utf-8") as lines:
                 for line in lines:
                     req = json.loads(line)
+                    if not isinstance(req, dict) or not isinstance(req.get("op"), str):
+                        break                        # not ours: close the connection without fuss
                     op, rid = req.pop("op"), req.pop("re", None)
                     # Slow ones get their own thread so Stop is always heard.
                     if op in ("models", "find_gguf", "model_options", "forget_server", "send"):

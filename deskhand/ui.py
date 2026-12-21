@@ -84,7 +84,7 @@ class Main(QWidget):
         self.panel, self.markers = Panel(), [Marker(), Marker()]
         self.setObjectName("main")
         self.setWindowTitle(f"Deskhand {__version__}")
-        self.retries = 0                             # automatic tries to get a lost connection back
+        self.retries, self.opening = 0, ""           # automatic tries to get a lost connection back
         area = self.screen().availableGeometry()
         self.resize(min(1360, area.width() - 60), min(860, area.height() - 60))
         self.setMinimumSize(760, 520)
@@ -528,13 +528,25 @@ class Main(QWidget):
 
     # ---- chats --------------------------------------------------------------------------
     def _chat_list(self, chats):
+        same = [c["id"] for c in chats] == [self.chats.item(i).data(Qt.UserRole) for i in range(self.chats.count())]
         self.listed = chats
-        self.chats.clear()
-        for c in chats:
+        if not same:
+            self.chats.clear()
+        for row, c in enumerate(chats):
             name = self.states.get(c["id"], IDLE)["name"]
             mark = "" if name == "idle" else "? " if name in ("waiting", "asking") else "● "    # working / wants you
-            it = QListWidgetItem(mark + clip(c["title"], 26 - len(mark)))
-            it.setToolTip(c["title"] + ("" if name == "idle" else "\n" + ("Waiting for you" if mark == "? " else "Working")))
+            text = mark + clip(c["title"], 26 - len(mark))
+            tip = c["title"] + ("" if name == "idle" else "\n" + ("Waiting for you" if mark == "? " else "Working"))
+            if same:                             # only the marks changed: no rebuilding, no flicker, the selection stays
+                it = self.chats.item(row)
+                if it.text() != text or it.toolTip() != tip:
+                    it.setText(text)
+                    it.setToolTip(tip)
+                    it.setData(Qt.UserRole + 1, c["title"])
+                continue
+            it = QListWidgetItem(text)
+            it.setData(Qt.UserRole + 1, c["title"])
+            it.setToolTip(tip)
             it.setData(Qt.UserRole, c["id"])
             self.chats.addItem(it)
             if c["id"] == self.chat.get("id"):
@@ -549,7 +561,7 @@ class Main(QWidget):
         menu = QMenu(self)
         drop = menu.addAction("Delete this chat")
         if menu.exec(self.chats.mapToGlobal(at)) is drop:
-            if confirm(self, f"Delete “{it.toolTip()}”? This cannot be undone.", "Delete"):
+            if confirm(self, f"Delete “{it.data(Qt.UserRole + 1)}”? This cannot be undone.", "Delete"):
                 id_ = it.data(Qt.UserRole)
                 self.ask("delete_chat", lambda r: id_ == self.chat.get("id") and not r.get("error") and self.new_chat(), id=id_)
 
@@ -654,7 +666,8 @@ class Main(QWidget):
 
         def sent(r):
             if r.get("error"):                  # give the words back rather than losing them
-                self.input.setPlainText(text)
+                typed = self.input.toPlainText()
+                self.input.setPlainText(text + ("\n" + typed if typed.strip() else ""))
                 self.input.moveCursor(QTextCursor.End)
             elif picture:
                 self._attach(None)
@@ -685,8 +698,10 @@ class Main(QWidget):
                 self.states[e["chat"]] = e
             if mine:
                 self._on_state(e)
-            elif self.local and e["screen"] and e["name"] != "idle" and self.state["name"] == "idle":
-                self.open_chat(e["chat"])            # the screen is being used: show the chat that does it
+            elif self.local and e["screen"] and e["name"] != "idle" and self.state["name"] == "idle" \
+                    and self.opening != e["chat"]:
+                self.opening = e["chat"]             # the screen is being used: show the chat that does it, once
+                self.open_chat(e["chat"])
             self._chat_list(self.listed)
         elif ev == "point":
             self._point(e)

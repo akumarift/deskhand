@@ -198,18 +198,21 @@ class Client:
                    "--strict-mcp-config", "--setting-sources", ""]
             if self.model.name not in ("", "default"):
                 cmd += ["--model", self.model.name]
-            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=env,
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=d, env=env,
                                  text=True, encoding="utf-8", errors="replace", start_new_session=True)
             watch = threading.Thread(target=lambda: (gone.wait(), p.poll() is None and p.kill()), daemon=True)
             watch.start()
             try:
                 p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n")
                 p.stdin.close()
-                got, failed = False, ""
+                got, failed, plain = False, "", ""
                 for line in p.stdout:
                     try:
                         ev = json.loads(line)
+                        if not isinstance(ev, dict):
+                            continue
                     except ValueError:
+                        plain = (plain + line)[-400:]            # not an event: its own complaint, kept for the message
                         continue
                     if ev.get("type") == "stream_event":
                         delta = (ev.get("event") or {}).get("delta") or {}
@@ -226,7 +229,7 @@ class Client:
                 if gone.is_set():
                     return
                 if failed or p.wait(10):
-                    raise ModelError("Claude Code could not answer: " + (failed or p.stderr.read()[-300:].strip() or "it stopped.")[:300])
+                    raise ModelError("Claude Code could not answer: " + (failed or plain.strip() or "it stopped.")[:300])
             finally:
                 if p.poll() is None:
                     p.kill()
@@ -242,9 +245,9 @@ class Client:
                 break
             detail = r.text[:400]
             if any(m.get("image") for m in messages) and re.search(r"image|mmproj|multimodal|vision", detail, re.I):
-                raise CannotSee(f"{self.model.label or self.model.name} cannot see pictures, so it cannot use the "
-                                "screen. Choose a screen model that can, or set \"Can see pictures\" to No for this "
-                                "one under Models.")
+                raise CannotSee(f"{self.model.label or self.model.name} cannot see pictures: its server refused the "
+                                "picture. Choose a model that can see. (If this model should be able to, its server "
+                                "needs the model's vision file.)")
             # Older servers and some models refuse these extras: drop one and try again.
             if r.status_code in (400, 404, 422, 500, 501):
                 if self.send_think and "think" in detail and self.model.kind == "ollama":

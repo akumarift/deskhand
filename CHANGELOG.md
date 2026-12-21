@@ -1,5 +1,14 @@
 # Changes
 
+## 0.7.3
+- Found by testing the real window on a Linux desktop and by a code review done with a local model through Deskhand itself:
+  - A model that reads a long file in parts keeps the earlier parts in view while there is room (it used to re-read them in a loop).
+  - When a server refuses a picture, Deskhand remembers that the model cannot see and stops sending it pictures.
+  - Stop-everything (hotkey, quitting) now also stops guests' chats.
+  - Search refuses patterns that could run for hours; a damaged stored picture no longer breaks a chat.
+  - The chat list no longer flickers while several chats work; smaller fixes to invitations, downloads and error handling.
+- The launcher and dock on Linux use Deskhand's own icon.
+
 ## 0.7.2
 - A window that loses its connection (for example because Deskhand was updated on the machine) connects again by itself.
 - The window title shows the version.

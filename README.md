@@ -104,7 +104,7 @@ See [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
-The engine opens no network port; other machines get in only through SSH. Chats are stored in `~/.local/share/deskhand`. Screenshots are kept in memory and never written to disk. If a chosen model runs on someone else's servers, the window says so.
+The engine opens no network port; other machines get in only through SSH. Chats are stored in `~/.local/share/deskhand`. Screenshots are kept in memory and never written to disk. Pictures you attach to a message yourself are stored with that chat. If a chosen model runs on someone else's servers, the window says so.
 
 ## Wayland
 

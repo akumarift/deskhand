@@ -51,7 +51,12 @@ class Link:
     def _read(self):
         try:
             for line in self._r:
-                msg = json.loads(line)
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue                      # something a login script printed: not ours
+                if not isinstance(msg, dict):
+                    continue
                 if "ev" in msg:
                     self._on_event(msg)
                     continue

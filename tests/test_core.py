@@ -295,11 +295,13 @@ def test_clear_message_when_the_model_cannot_see(server, lib):
         c.ask("s", "p", b"jpeg", {"type": "object"}, lambda: False, lambda t: None)
     # through the screen agent it ends as one plain sentence, not as a server error
     ends = []
+    marked = []
     class H(Hooks):
         def state(self, name, detail=""): ends.append((name, detail))
+        def blind(self, model): marked.append(model.name)
     a = Agent("click ok", c, Screen(), Settings(mode=ASK_NEVER, settle=0), H())
     a.start(); a.join(10)
-    assert ends[-1][0] == "failed" and "cannot see pictures" in ends[-1][1] and "500" not in ends[-1][1]
+    assert ends[-1][0] == "failed" and "cannot see pictures" in ends[-1][1] and "500" not in ends[-1][1] and marked == ["slot-b"]
 
 
 # ---- protected places ----------------------------------------------------------------------
@@ -492,3 +494,32 @@ def test_round_table_view():
                                       {"role": "assistant", "content": "Coffee."}, {"role": "user", "content": "[A] Still tea."}]
     assert view(items, "A", 9000)[-1] == {"role": "user", "content": "[Owner] (go on)"}        # always ends with a question
     assert len(view(items, "B", 1)) == 1
+
+
+def test_a_long_file_read_in_parts_stays_in_view():
+    from deskhand.chat import history
+    part = lambda n: {"t": "tool", "n": n, "name": "read_file", "args": {"path": "big.py", "start": n * 400 + 1}, "status": "ok",
+                      "result": f"part{n} " + "x" * 12000}
+    items = [{"t": "user", "text": "review big.py"}] + [part(n) for n in range(6)]
+    whole = lambda text, n: f"part{n} " + "x" * 9000 in text
+    roomy = "".join(m["content"] for m in history(items, False, 60000))
+    assert all(whole(roomy, n) for n in range(6))                              # with room, every part is still whole
+    middle = "".join(m["content"] for m in history(items, False, 30000))
+    assert all(whole(middle, n) for n in range(1, 6)) and not whole(middle, 0) and "part0 " in middle   # then the oldest shrinks
+    tight = "".join(m["content"] for m in history(items, False, 9000))
+    assert whole(tight, 5) and whole(tight, 4) and "part0" not in tight and "left out" in tight
+
+
+def test_review_findings(tmp_path):
+    from deskhand.chat import history
+    from deskhand.tools import Files, ToolError, find_call
+    h = history([{"t": "user", "text": "look", "picture": "not base64 !!"}], True, 9000)
+    assert h == [{"role": "user", "content": "look"}]                       # a damaged picture does not break the chat
+    f = Files(tmp_path)
+    (tmp_path / "a.txt").write_text("a" * 1900)
+    for bad in ("(a+)+$", "(x*)*y", "(\\w+\\s?)+$", "z" * 401):
+        with pytest.raises(ToolError, match="too long or repeats"):
+            f.search(bad)
+    assert "a.txt:1" in f.search("a{5}") and "a.txt" in f.search("(ab|a)+")
+    text = "<function=nope>\n</function> then <function=read_file>\n<parameter=path>\nx.txt\n</parameter>\n</function>"
+    assert find_call(text, ["read_file"])[1:] == ("read_file", {"path": "x.txt"})

@@ -6,10 +6,12 @@ The engine then treats the connection as that guest: chats of their own with the
 allows. No files, no commands, no screen, no settings, no notes."""
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
 MARK = "deskhand-guest:"
+_lock = threading.Lock()                   # one change to the keys file at a time
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 
 
@@ -57,25 +59,29 @@ def invite(name: str, run: Path) -> dict:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", str(run)):
         raise GuestError("Deskhand is installed in a folder with unusual characters, so guests cannot be invited.")
+    try:
+        host_key = " ".join(Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().split()[:2])
+    except OSError:
+        host_key = ""
+    if len(host_key.split()) != 2:
+        raise GuestError("This machine's SSH key could not be read (/etc/ssh/ssh_host_ed25519_key.pub), so an "
+                         "invitation could not say which machine it is for. Is the SSH server installed?")
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(s.Encoding.OpenSSH, s.PublicFormat.OpenSSH).decode()
     private = key.private_bytes(s.Encoding.PEM, s.PrivateFormat.OpenSSH, s.NoEncryption()).decode()
     line = f'command="{run} bridge-guest {name}",restrict {public} {MARK}{name}'
-    _write([x for x in _lines() if not x.rstrip().endswith(MARK + name)] + [line])
-    host_key = ""
-    try:
-        host_key = " ".join(Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().split()[:2])
-    except OSError:
-        pass
+    with _lock:
+        _write([x for x in _lines() if not x.rstrip().endswith(MARK + name)] + [line])
     return {"name": name, "key": private, "hostkey": host_key, "user": os.environ.get("USER") or Path.home().name,
             "added": int(time.time())}
 
 
 def remove(name: str) -> None:
-    lines = _lines()
-    kept = [x for x in lines if not x.rstrip().endswith(MARK + name)]
-    if kept != lines:
-        _write(kept)
+    with _lock:
+        lines = _lines()
+        kept = [x for x in lines if not x.rstrip().endswith(MARK + name)]
+        if kept != lines:
+            _write(kept)
 
 
 def has_key(name: str) -> bool:

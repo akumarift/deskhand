@@ -181,7 +181,12 @@ class Library:
                 for line in r.iter_lines():
                     if cancelled():
                         raise Cancelled
-                    d = json.loads(line) if line else {}
+                    try:
+                        d = json.loads(line) if line else {}
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict):
+                        continue
                     if d.get("error"):
                         raise ModelError(str(d["error"]))
                     total, done = d.get("total") or 0, d.get("completed") or 0
@@ -210,7 +215,8 @@ class Library:
                     raise ModelError(f"{f.name} is not a GGUF file.")
             if '"' in str(f) or "\n" in str(f):
                 raise ModelError("Rename the file so its path has no quotes.")
-        name = re.sub(r"[^a-z0-9._-]+", "-", (name.strip() or files[0].stem).lower()).strip("-.")
+        tidy = lambda t: re.sub(r"[^a-z0-9._-]+", "-", t.lower()).strip("-.")
+        name = tidy(name) or tidy(files[0].stem) or "model"
         with tempfile.TemporaryDirectory() as d:
             mf = Path(d) / "Modelfile"
             mf.write_text("".join(f'FROM "{f.resolve()}"\n' for f in files))

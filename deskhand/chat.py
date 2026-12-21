@@ -5,7 +5,7 @@ import json
 from . import shell
 from .agent import Agent, Control, _Paused, _Stopped
 from .desktop import DesktopError
-from .model import Cancelled, ModelError, ToolsRefused
+from .model import CannotSee, Cancelled, ModelError, ToolsRefused
 from .settings import ASK_ALL, ASK_NEVER
 from .tools import NOTES, READERS, TOOLS, Files, ToolError, check, find_call, in_words, label, specs
 
@@ -39,7 +39,7 @@ def tokens(text: str) -> int:
     return len(text) // 3 + 4
 
 
-def history(items, native, budget) -> list:
+def history(items, native, budget, sees=True) -> list:
     """Turn the saved chat into messages for the model, newest first until the room is used up."""
     groups, used, tools_seen, pictures = [], 0, 0, 0
     for it in reversed(items):
@@ -47,16 +47,22 @@ def history(items, native, budget) -> list:
         if t == "user":
             words = it["text"] if it.get("kind") != "screen" else f"[Job for the screen operator] {it['text']}"
             g = [{"role": "user", "content": words}]
-            if it.get("picture") and pictures < 3:           # the newest few pictures; older ones would crowd the room
-                pictures += 1
-                g[0]["image"] = base64.b64decode(it["picture"])
-                used += 1500
+            if it.get("picture") and pictures < 3 and sees:           # the newest few pictures; older ones would crowd the room
+                try:
+                    g[0]["image"] = base64.b64decode(it["picture"], validate=True)
+                    pictures += 1
+                    used += 1500
+                except ValueError:
+                    pass                                 # a damaged picture is left out; the words still count
         elif t == "text":
             g = [{"role": "assistant", "content": it["text"]}]
         elif t == "tool" and it["status"] not in ("waiting", "running"):
             tools_seen += 1
-            limit = 16000 if tools_seen <= 3 else 600
-            args = {k: (v if tools_seen <= 6 or not isinstance(v, str) else v[:300]) for k, v in it["args"].items()}
+            # The newest results in full, and older ones too while there is room: a model that reads a long
+            # file in parts must not lose the first part by the time it reaches the last.
+            limit = 16000 if tools_seen <= 3 or used < budget * 0.55 else 600
+            args = {k: (v if tools_seen <= 6 or used < budget * 0.55 or not isinstance(v, str) else v[:300])
+                    for k, v in it["args"].items()}
             result = it["result"] if len(it["result"]) <= limit else it["result"][:limit] + "\n… (shortened)"
             if native:
                 cid = f"call_{it['n']}"
@@ -114,6 +120,8 @@ class ChatAgent(Control):
             self.hooks.state("stopped", "Stopped.")
         except (ModelError, DesktopError, OSError) as e:
             self._settle_open("Not finished.")
+            if isinstance(e, CannotSee):
+                self.hooks.blind(self.client.model)         # remember it, so the next message is not refused again
             self.hooks.state("failed", str(e))
         except Exception as e:
             self._settle_open("Not finished.")
@@ -164,7 +172,8 @@ class ChatAgent(Control):
                 system += "\n\n" + in_words(self.names)
             ctx = self.client.model.context
             budget = max(1500, int(ctx * 0.72) - tokens(system) - (900 if native else 0))
-            msgs = [{"role": "system", "content": system}] + history(self.items, native, budget)
+            msgs = [{"role": "system", "content": system}] + history(self.items, native, budget,
+                                                                      self.client.model.vision is not False)
             try:
                 r = self.client.chat(msgs, self._interrupted, self._show, tools=specs(self.names),
                                      enough=lambda t: find_call(t, self.names) is not None)
@@ -284,6 +293,8 @@ class ChatAgent(Control):
             self.hooks.who = self.screen_client.model.label
             return Agent(task, self.screen_client, self.open_desktop(), self.cfg, self.hooks, parent=self).work()
         except (DesktopError, ModelError) as e:
+            if isinstance(e, CannotSee):
+                self.hooks.blind(self.screen_client.model)
             return False, str(e)
         finally:
             self.hooks.point([])

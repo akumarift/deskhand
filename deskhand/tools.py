@@ -83,9 +83,10 @@ def find_call(text: str, names):
         if not isinstance(args, dict):
             args = {k: v for k, v in obj.items() if k not in ("tool", "name")}
         return text[:m.start()].rstrip(), name, args
-    if (m := _XML.search(text)) and m[1] in names:
-        args = {k: v for k, v in re.findall(r"<parameter=([\w-]+)>\n?(.*?)\n?</parameter>", m[2], re.S)}
-        return text[:m.start()].rstrip(), m[1], args
+    for m in _XML.finditer(text):
+        if m[1] in names:
+            args = {k: v for k, v in re.findall(r"<parameter=([\w-]+)>\n?(.*?)\n?</parameter>", m[2], re.S)}
+            return text[:m.start()].rstrip(), m[1], args
     return None
 
 
@@ -195,6 +196,9 @@ class Files:
         return "\n".join(out) or "(empty)"
 
     def search(self, pattern, path="."):
+        if len(pattern) > 400 or re.search(r"\([^()]*[+*][^()]*\)\s*[+*{]", pattern):
+            # Such patterns can keep a processor busy for hours on one long line.
+            raise ToolError("That pattern is too long or repeats a repeated group, like (a+)+. Use a simpler one.")
         try:
             rx = re.compile(pattern)
         except re.error as e:
