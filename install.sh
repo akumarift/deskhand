@@ -26,6 +26,8 @@ ln -sf "$app/run" "$HOME/.local/bin/deskhand"
 if [ "$1" != engine ]; then
   $pip PySide6-Essentials
   mkdir -p "$HOME/.local/share/applications"
-  printf '[Desktop Entry]\nType=Application\nName=Deskhand\nComment=Chat with your local models and let them work\nExec="%s/run"\nIcon=utilities-terminal\nCategories=Utility;Development;\n' "$app" > "$HOME/.local/share/applications/deskhand.desktop"
+  # Deskhand's own icon for the launcher and the dock (drawn by the app; no display is needed for that)
+  QT_QPA_PLATFORM=offscreen PYTHONPATH="$app" "$app/venv/bin/python" -c 'import sys; from PySide6.QtWidgets import QApplication; a = QApplication([]); from deskhand.widgets import app_icon; app_icon().pixmap(256, 256).save(sys.argv[1])' "$home/icon.png" 2>/dev/null || true
+  printf '[Desktop Entry]\nType=Application\nName=Deskhand\nComment=Chat with your local models and let them work\nExec="%s/run"\nIcon=%s/icon.png\nStartupWMClass=deskhand\nCategories=Utility;Development;\n' "$app" "$home" > "$HOME/.local/share/applications/deskhand.desktop"
 fi
 echo "Deskhand is installed. Open it from your programs, or run: ~/.local/bin/deskhand"

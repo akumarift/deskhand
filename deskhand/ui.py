@@ -949,6 +949,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Deskhand")
     app.setWindowIcon(app_icon())
+    QGuiApplication.setDesktopFileName("deskhand")          # so the dock shows the running window under its own icon
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE + arrows())
     win = Main()
