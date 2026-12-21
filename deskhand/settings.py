@@ -1,0 +1,94 @@
+"""Settings. The engine keeps one file on the machine with the models; the window keeps its own."""
+import json
+import os
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+ASK_ALL, ASK_COMMANDS, ASK_NEVER = "ask_all", "ask_commands", "ask_never"
+# Places no model may read or change, until the owner says otherwise in Settings.
+PROTECTED = ["~/.ssh", "~/.gnupg", "~/.aws", "~/.password-store", "~/.local/share/keyrings"]
+
+
+def data_dir() -> Path:
+    if env := os.environ.get("DESKHAND_HOME"):
+        d = Path(env)
+    elif sys.platform == "win32":
+        d = Path(os.environ.get("APPDATA", Path.home())) / "deskhand"
+    else:
+        d = Path.home() / ".local/share/deskhand"
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return d
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write so that a crash never leaves half a file, readable by the owner only."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+class _Stored:
+    FILE = ""
+
+    @classmethod
+    def load(cls):
+        s = cls()
+        try:
+            data = json.loads((data_dir() / cls.FILE).read_text("utf-8"))
+            s.update(data)
+        except (OSError, ValueError, AttributeError):
+            pass
+        return s
+
+    def update(self, data: dict) -> None:
+        for f in fields(self):
+            if f.name in data:
+                kind, val = type(getattr(self, f.name)), data[f.name]
+                if isinstance(val, kind) or (kind is float and isinstance(val, int)):
+                    setattr(self, f.name, kind(val))
+
+    def save(self) -> None:
+        write_private(data_dir() / self.FILE, json.dumps(asdict(self), indent=1))
+
+
+@dataclass
+class Settings(_Stored):
+    """Lives next to the models."""
+    FILE = "engine.json"
+    mode: str = ASK_ALL
+    commands: bool = True         # may the model propose terminal commands at all
+    image_side: int = 1280        # longest side of the screenshot sent to the model
+    max_steps: int = 60           # per message
+    settle: float = 1.0           # seconds to wait after a screen action before looking again
+    model: str = ""               # last used, offered for new chats
+    screen_model: str = ""        # "" = same as the chat model
+    folder: str = ""
+    servers: list = field(default_factory=list)   # [{"url", "key"}]
+    protected: list = field(default_factory=lambda: list(PROTECTED))
+    models: dict = field(default_factory=dict)    # id -> {"nick", "context", "coords", "think", "vision", "hidden"}
+
+    def locked(self) -> list:
+        """The protected places as real paths. Deskhand's own folder is always one: it holds the model keys."""
+        out = [data_dir().resolve()]
+        for p in self.protected:
+            if isinstance(p, str) and p.strip():
+                f = Path(p.strip()).expanduser()
+                if f.is_absolute() and f.resolve() not in out and f.resolve() != Path("/"):
+                    out.append(f.resolve())
+        return out
+
+
+@dataclass
+class ViewerSettings(_Stored):
+    """Lives next to the window."""
+    FILE = "viewer.json"
+    machines: list = field(default_factory=list)  # [{"name", "host", "user", "port", "key"}]
+    last: str = ""
+
+
+def menu_models(models: list, screen: bool = False) -> list:
+    """The models a menu offers: not the hidden ones, and for the screen only those that may see."""
+    return [m for m in models if not m.get("hidden") and not (screen and m["vision"] is False)]

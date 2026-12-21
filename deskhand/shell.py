@@ -1,0 +1,74 @@
+"""Runs one terminal command, with a time limit, a working Stop, and the owner's protected places kept out."""
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+LIMIT = 120
+_fence = None
+
+
+def fenced() -> bool:
+    """Can commands run in a box where the protected places do not exist? (Needs bubblewrap, and a system that lets it work.)"""
+    global _fence
+    if _fence is None:
+        try:
+            _fence = bool(shutil.which("bwrap")) and subprocess.run(
+                ["bwrap", "--dev-bind", "/", "/", "true"], capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _fence = False
+    return _fence
+
+
+def refusal(command: str, locked) -> str:
+    """Without the box, the next best thing: refuse a command that names a protected place. "" = fine."""
+    if fenced():
+        return ""
+    home = Path.home()
+    for r in locked:
+        names = {str(r)}
+        if r.is_relative_to(home) and r != home:
+            names.add(str(r.relative_to(home)))            # also ~/.ssh, $HOME/.ssh, "cd; cat .ssh/…"
+        if any(n in command for n in names):
+            return (f"Not run: this command names {r}, which the owner has protected. You may not read or change it. "
+                    "Do not look for another way in. Say so if the task needs it.")
+    return ""
+
+
+def _argv(command, locked) -> list:
+    box = []
+    if locked and fenced():
+        box = ["bwrap", "--dev-bind", "/", "/"]
+        for r in locked:
+            if r.is_dir():
+                box += ["--tmpfs", str(r)]                  # an empty folder in its place
+            elif r.exists():
+                box += ["--ro-bind", "/dev/null", str(r)]   # an empty file in its place
+    return box + ["bash", "-c", command]
+
+
+def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=()) -> str:
+    if why := refusal(command, locked):
+        return why
+    # Output goes to a file, not a pipe, so "firefox &" does not hold us until it closes.
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(_argv(command, locked), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                             cwd=cwd or Path.home(), start_new_session=True)
+        end, note = time.monotonic() + limit, ""
+        while p.poll() is None:
+            if stopped() or time.monotonic() > end:
+                note = "Stopped by the user." if stopped() else f"Stopped after {limit:g} seconds."
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait(5)
+                break
+            time.sleep(0.05)
+        size = out.seek(0, os.SEEK_END)
+        out.seek(max(0, size - 12000))
+        text = out.read().decode("utf-8", "replace").strip()
+    return f"{note or f'Exit code {p.returncode}.'}\n{text or '(no output)'}"

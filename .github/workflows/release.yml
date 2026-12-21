@@ -1,0 +1,24 @@
+# Pushing a tag like v0.4.1 tests the code, builds the zip, signs it and publishes the release.
+# Every installed Deskhand then offers the update, and installs it only if the signature is right.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install mss pillow requests jeepney six python-xlib paramiko pytest && pip install --no-deps pynput
+      - run: python -m pytest tests -q
+      - run: python tools/make_release.py "$GITHUB_REF_NAME"
+        env:
+          DESKHAND_SIGNING_KEY: ${{ secrets.DESKHAND_SIGNING_KEY }}
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Deskhand ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,429 @@
+import time
+
+import pytest
+from PIL import Image
+
+from deskhand import shell
+from deskhand.actions import BadAction, coord_mode, parse, schema, to_pixels
+from deskhand.agent import Agent, Hooks, partial_thought
+from deskhand.desktop import DesktopError, parse_keys
+from deskhand.library import clean_name, clean_url, is_near, short
+from deskhand.model import Cancelled, Model as Spec, split_thought
+from deskhand.settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, Settings
+
+
+def js(action, **kw):
+    import json
+    return json.dumps({"thought": "t", "action": action, **kw})
+
+
+class Screen:
+    size, left, top = (1920, 1080), 0, 0
+
+    def __init__(self):
+        self.did, self.mouse, self.n = [], (0, 0), 0
+
+    def capture(self):
+        self.n += 1
+        return Image.new("RGB", self.size, (self.n * 40 % 255, 0, 0))
+
+    def position(self): return self.mouse
+    def click(self, x, y, b, c): self.did.append(("click", x, y, b, c)); self.mouse = (x, y)
+    def move(self, x, y): self.mouse = (x, y)
+    def type(self, t, i): self.did.append(("type", t))
+    def press(self, k): parse_keys(k); self.did.append(("key", k))
+
+
+class Model:
+    model = Spec("a|b", "qwen3-vl", "u", "ollama")
+
+    def __init__(self, *answers): self.answers, self.prompts = list(answers), []
+
+    def ask(self, system, prompt, jpeg, schema, cancelled, on_text):
+        self.prompts.append(prompt)
+        a = self.answers.pop(0)
+        if a == "HANG":
+            while not cancelled():
+                time.sleep(.01)
+            raise Cancelled
+        return a
+
+
+class Owner(Hooks):
+    def __init__(self, on_wait=("allow",), rect=None):
+        self.states, self.on_wait, self.rect, self.dodged = [], on_wait, rect, 0
+
+    def state(self, name, detail=""):
+        self.states.append((name, detail))
+        if name in ("waiting", "asking", "paused"):
+            import threading
+            threading.Timer(.1, self.react, (name,)).start()
+
+    def react(self, name):
+        if name == "waiting": self.agent.answer(*self.on_wait)
+        else: self.agent.answer("resume", "the blue one")
+
+    def panel_rect(self): return self.rect
+    def dodge(self): self.dodged += 1; self.rect = (0, 0, 10, 10)
+
+
+def run(model, owner=None, mode=ASK_NEVER, screen=None, before=None, **cfg):
+    owner, screen = owner or Owner(), screen or Screen()
+    a = owner.agent = Agent("do it", model, screen, Settings(mode=mode, settle=0, **cfg), owner)
+    a.start()
+    if before: before(a, screen)
+    a.join(15)
+    assert not a.is_alive()
+    return a, owner, screen
+
+
+def test_grid_and_pixels():
+    a = parse(js("click", x=500, y=1000))
+    assert to_pixels(a, "grid", (1280, 720), (1920, 1080)).args == {"x": 960, "y": 1079}
+    assert to_pixels(parse(js("click", x=640, y=360)), "pixels", (1280, 720), (1920, 1080)).args == {"x": 960, "y": 540}
+    with pytest.raises(BadAction): to_pixels(parse(js("click", x=1400, y=2)), "grid", (1, 1), (1, 1))
+
+
+@pytest.mark.parametrize("raw", [
+    '<think>{"action":"done"}</think>```json\n{"thought":"a","action":"click","coordinate":[10,20]}\n```',
+    'Sure! {"action": {"action": "click", "x": "10", "y": 20.2}} ok {"action":"done"}'])
+def test_sloppy_answers(raw):
+    assert parse(raw).args == {"x": 10, "y": 20}
+
+
+@pytest.mark.parametrize("raw", ["hello", "{}", js("fly"), js("click", x=1), js("click", x="a", y=1),
+                                 js("run_command", command="  "), js("scroll", x=1, y=1, direction="in"), '{"action":null}'])
+def test_unusable_answers(raw):
+    with pytest.raises(BadAction): parse(raw)
+
+
+def test_commands_off():
+    with pytest.raises(BadAction): parse(js("run_command", command="ls"), commands=False)
+    assert "run_command" not in str(schema(False))
+
+
+def test_keys():
+    assert parse_keys("Ctrl+Shift+T") == ["ctrl", "shift", "t"]
+    assert parse_keys("ctrl++") == ["ctrl", "+"] and parse_keys("+") == ["+"] and parse_keys("Win") == ["cmd"]
+    with pytest.raises(DesktopError): parse_keys("ctrl+banana")
+
+
+def test_misc():
+    assert coord_mode("auto", "qwen2.5vl:7b") == "pixels" and coord_mode("auto", "qwen3-vl:8b") == "grid"
+    assert clean_url("192.168.1.5:11434/v1/") == "http://192.168.1.5:11434"
+    assert is_near("http://[::1]:1") and is_near("http://10.0.0.2:1") and is_near("http://nas.local:1")
+    assert not is_near("https://api.example.com")
+    assert clean_name("ollama run hf.co/a/b-GGUF:Q4_K_M --verbose") == "hf.co/a/b-GGUF:Q4_K_M"
+    assert clean_name("https://huggingface.co/a/b-GGUF/tree/main") == "hf.co/a/b-GGUF"
+    assert clean_name("https://ollama.com/library/qwen3-vl") == "qwen3-vl" and clean_name("  ") == ""
+    assert short("hf.co/bartowski/NousResearch_Arete-27B-GGUF:Q4_K_M") == "NousResearch_Arete-27B Q4_K_M"
+    assert split_thought("<think>a</think>b") == ("a", "b") and split_thought("a</think>b") == ("a", "b")
+    assert split_thought("<think>a") == ("a", "") and split_thought("b") == ("", "b")
+    assert partial_thought('{"thought": "I see \\"Save') == 'I see "Save'
+
+
+def test_runs_to_done():
+    a, o, s = run(Model(js("click", x=500, y=500), js("type", text="hé"), js("done", text="ok")))
+    assert s.did == [("click", 960, 540, "left", 1), ("type", "hé")] and o.states[-1] == ("done", "ok")
+
+
+def test_nothing_happens_without_yes():
+    m = Model(js("click", x=5, y=5), js("done", text="ok"))
+    a, o, s = run(m, Owner(("skip",)), ASK_ALL)
+    assert s.did == [] and "refused" in m.prompts[1]
+
+
+def test_command_asks_in_middle_mode():
+    a, o, s = run(Model(js("click", x=5, y=5), js("run_command", command="echo hi"), js("done", text="ok")), mode=ASK_COMMANDS)
+    assert [x for x in o.states if x[0] == "waiting"] == [("waiting", "Run: echo hi")]
+    assert "hi" in a.steps[1].result
+
+
+def test_cannot_click_its_own_panel():
+    a, o, s = run(Model(js("click", x=500, y=500), js("done", text="ok")), Owner(rect=(900, 500, 200, 200)))
+    assert s.did == [] and o.dodged == 1
+
+
+def test_stop_while_thinking_and_waiting():
+    a, o, s = run(Model("HANG"), before=lambda a, s: (time.sleep(1.2), a.stop()))
+    assert o.states[-1][0] == "stopped"
+    a, o, s = run(Model(js("click", x=1, y=1)), Owner(("nothing",)), ASK_ALL, before=lambda a, s: (time.sleep(1.5), a.stop()))
+    assert o.states[-1][0] == "stopped" and s.did == []
+
+
+def test_pause_then_continue_with_message():
+    m = Model("HANG", js("done", text="ok"))
+    a, o, s = run(m, before=lambda a, s: (time.sleep(1.2), a.pause()))
+    assert ("paused", "Paused.") in o.states and "the blue one" in m.prompts[1]
+
+
+def test_mouse_takeover_pauses():
+    class Moved(Screen):
+        def position(self): return (self.mouse[0] + (300 if self.n > 1 else 0), self.mouse[1])
+    a, o, s = run(Model(js("click", x=5, y=5), js("click", x=9, y=9), js("done", text="ok")), screen=Moved())
+    assert len(s.did) == 1 and any("moved the mouse" in d for _, d in o.states)
+
+
+def test_question_answer_and_bad_answers():
+    m = Model(js("ask_user", text="Which?"), "junk", js("done", text="ok"))
+    a, o, s = run(m)
+    assert ("asking", "Which?") in o.states and "the blue one" in m.prompts[1] and "could not be used" in m.prompts[2]
+    a, o, s = run(Model(*["junk"] * 4))
+    assert o.states[-1][0] == "failed"
+
+
+def test_step_limit():
+    a, o, s = run(Model(*[js("key", keys="enter")] * 9), max_steps=3)
+    assert len(s.did) == 3 and o.states[-1][0] == "failed"
+
+
+def test_shell():
+    never = lambda: False
+    assert shell.run("echo hé; exit 3", never) == "Exit code 3.\nhé"
+    t = time.time(); shell.run("sleep 30 & echo started", never); assert time.time() - t < 2
+    assert "Stopped after" in shell.run("sleep 30", never, limit=.3)
+    assert "by the user" in shell.run("sleep 30", lambda: True)
+
+
+def test_find_call_forms():
+    from deskhand.tools import TOOLS, find_call
+    want = ("Hi", "read_file", {"path": "a"})
+    for t in ('Hi\n```tool\n{"tool":"read_file","path":"a"}\n```', 'Hi\n<tool_call>\n{"name":"read_file","arguments":{"path":"a"}}\n</tool_call>',
+              'Hi\n<tool_call>\n<function=read_file>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call>'):
+        assert find_call(t, TOOLS) == want
+    assert find_call('```json\n{"name": "Bob"}\n```', TOOLS) is None
+    assert find_call('```tool\n{"tool":"write_file","path":"a","content":"```x```', TOOLS) is None
+
+
+def test_files(tmp_path):
+    from deskhand.tools import Files, ToolError
+    f = Files(tmp_path); (tmp_path / "a").write_text("x\nx\n"); (tmp_path / "out").symlink_to("/etc")
+    with pytest.raises(ToolError): f.plan("edit_file", {"path": "a", "old_text": "x", "new_text": "y"})
+    assert f.outside("../b") and f.outside("out/passwd") and not f.outside("sub/new")
+    assert f.search("x") == "a:1: x\na:2: x" and "out" in f.list_files(".")
+
+
+def test_history_fits():
+    from deskhand.chat import history, tokens
+    items = [{"t": "user", "text": f"q{i} " + "w" * 900} if i % 2 else {"t": "text", "text": "a" * 900} for i in range(60)]
+    h = history(items, True, 3000)
+    assert sum(tokens(m["content"]) for m in h) < 3400 and "q59" in h[-1]["content"] and "left out" in h[0]["content"]
+
+
+# ---- servers that are not Ollama: keys, hidden models, models without eyes -------------------------
+
+@pytest.fixture
+def server():
+    """An OpenAI-style server with a key, like llama.cpp behind a gateway. It also lists an image generator."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def _json(self, obj, code=200):
+            b = json.dumps(obj).encode()
+            self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        def _ok(self):
+            if self.headers.get("Authorization") == "Bearer right":
+                return True
+            self._json({"error": {"message": "Invalid API Key", "type": "authentication_error", "code": 401}}, 401)
+
+        def do_GET(self):
+            if self._ok():
+                self._json({"data": [{"id": "slot-b"}, {"id": "sd-cpp-local"}]} if self.path == "/v1/models" else {}, 200 if self.path == "/v1/models" else 404)
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if not self._ok():
+                return
+            if any(isinstance(m["content"], list) for m in body["messages"]):
+                return self._json({"error": {"code": 500, "message": "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"}}, 500)
+            self.send_response(200); self.end_headers()
+            self.wfile.write(b'data: {"choices": [{"delta": {"content": "hello"}}]}\n\ndata: [DONE]\n\n')
+
+    s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{s.server_port}"
+    s.shutdown()
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    from deskhand import library
+    monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
+    monkeypatch.setattr(library, "CANDIDATES", [])
+    return library.Library(Settings())
+
+
+def test_server_that_wants_a_key(server, lib):
+    from deskhand.model import ModelError
+    with pytest.raises(ModelError, match="wants a key"):
+        lib.add_server(server)
+    with pytest.raises(ModelError, match="did not accept this key"):
+        lib.add_server(server, "wrong")
+    with pytest.raises(ModelError, match="No models found"):
+        lib.add_server("http://127.0.0.1:9")
+    assert lib.cfg.servers == []
+    assert lib.add_server(server + "/v1/", "right") == f"Added 2 models from {server}."
+    assert "right" not in str(lib.refresh())                  # the key never goes to a window
+
+
+def test_hide_and_name_a_model(server, lib):
+    from deskhand.settings import menu_models
+    lib.add_server(server, "right")
+    lib.set_options(f"{server}|sd-cpp-local", {"hidden": True})
+    ms = lib.set_options(f"{server}|slot-b", {"nick": "Qwen 4 uncensored", "vision": False})
+    assert [m["label"] for m in menu_models(ms)] == ["Qwen 4 uncensored"] and menu_models(ms, screen=True) == []
+    assert [m["hidden"] for m in ms] == [False, True]
+    assert Settings.load().models[f"{server}|sd-cpp-local"] == {"hidden": True}
+    assert len(menu_models(lib.set_options(f"{server}|sd-cpp-local", {"hidden": False}))) == 2
+
+
+def test_clear_message_when_the_model_cannot_see(server, lib):
+    from deskhand.model import CannotSee, Client
+    lib.add_server(server, "right")
+    lib.set_options(f"{server}|slot-b", {"nick": "Qwen 4 uncensored"})
+    c = Client(lib.get(f"{server}|slot-b"))
+    assert c.chat([{"role": "user", "content": "hi"}], lambda: False, lambda *a: None).text == "hello"
+    with pytest.raises(CannotSee, match="Qwen 4 uncensored cannot see pictures"):
+        c.ask("s", "p", b"jpeg", {"type": "object"}, lambda: False, lambda t: None)
+    # through the screen agent it ends as one plain sentence, not as a server error
+    ends = []
+    class H(Hooks):
+        def state(self, name, detail=""): ends.append((name, detail))
+    a = Agent("click ok", c, Screen(), Settings(mode=ASK_NEVER, settle=0), H())
+    a.start(); a.join(10)
+    assert ends[-1][0] == "failed" and "cannot see pictures" in ends[-1][1] and "500" not in ends[-1][1]
+
+
+# ---- protected places ----------------------------------------------------------------------
+
+def test_protected_places(tmp_path, monkeypatch):
+    from deskhand.tools import Files, ToolError
+    monkeypatch.setenv("DESKHAND_HOME", str(tmp_path / "dh"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    work, keys = tmp_path / "work", tmp_path / ".ssh"
+    work.mkdir(); keys.mkdir()
+    (keys / "id").write_text("PRIVATE needle"); (work / "ok.txt").write_text("needle here")
+    (work / "door").symlink_to(keys)                                   # a way round that must not work
+    (tmp_path / "tax.txt").write_text("needle too")
+    cfg = Settings(protected=["~/.ssh", str(tmp_path / "tax.txt"), "", "relative/ignored", "/"])
+    locked = cfg.locked()
+    assert locked == [(tmp_path / "dh").resolve(), keys.resolve(), (tmp_path / "tax.txt").resolve()]
+    f = Files(work, locked)
+    for call in (lambda: f.read_file("../.ssh/id"), lambda: f.read_file("door/id"), lambda: f.list_files("~/.ssh"),
+                 lambda: f.search("needle", "door"), lambda: f.plan("write_file", {"path": "door/new", "content": "x"}),
+                 lambda: f.plan("edit_file", {"path": "../tax.txt", "old_text": "too", "new_text": "x"}),
+                 lambda: f.read_file(str(tmp_path / "dh" / "engine.json"))):
+        with pytest.raises(ToolError, match="protected by the owner"):
+            call()
+    found = Files(tmp_path, locked).search("needle")
+    assert "ok.txt" in found and "PRIVATE" not in found and "tax" not in found
+    assert f.read_file("ok.txt") == "1\tneedle here"
+
+    # commands: refused by name where the machine has no box for them, hidden where it has one
+    for cmd in (f"cat {keys}/id", "cat ~/.ssh/id", "cd; cat .ssh/id", "cat $HOME/.ssh/id; cat ~/tax.txt"):
+        out = shell.run(cmd, lambda: False, work, locked=locked)
+        assert "PRIVATE" not in out and "needle too" not in out, cmd
+        assert shell.fenced() or out.startswith("Not run:")
+    assert "needle here" in shell.run("cat ok.txt", lambda: False, work, locked=locked)
+    assert (keys / "id").read_text() == "PRIVATE needle"
+
+
+# ---- notes, files that run by themselves, keys in the clear ------------------------------------
+
+def test_memory(tmp_path, monkeypatch):
+    from deskhand.memory import MAX_NOTES, Memory
+    monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
+    m = Memory()
+    assert m.in_words() == "(none yet)" and m.add("  The owner wants\nshort answers. ") == "Saved as note 1."
+    assert m.add("the owner wants short answers.") == "You already have this note." and m.add(" ") == "Nothing to save."
+    m.add("x" * 900)
+    assert Memory().texts() == ["The owner wants short answers.", "x" * 300]          # kept on disk, cut to size
+    assert m.forget(2).startswith("Forgot: xxx") and m.forget(7) == "There is no note 7."
+    for i in range(MAX_NOTES + 5):
+        m.add(f"fact {i}")
+    assert len(m.texts()) == MAX_NOTES and "Not saved" in m.add("one too many")
+    m.replace(["mine", "mine", "", "The owner wants short answers."])                  # the owner's edit wins
+    assert Memory().in_words() == "1. mine\n2. The owner wants short answers."
+    assert (tmp_path / "memory.json").stat().st_mode & 0o077 == 0
+
+
+def test_files_that_run_by_themselves(tmp_path):
+    from deskhand.tools import Files
+    f = Files(tmp_path)
+    for p in (".bashrc", "sub/.profile", ".config/autostart/x.desktop", ".git/hooks/pre-commit", ".local/bin/tool",
+              ".config/systemd/user/a.service", ".gitconfig"):
+        assert f.runs_itself(p), p
+    for p in ("notes.txt", "bashrc.txt", "src/profile.py", ".config/app/settings.json", "git/hooks.md"):
+        assert not f.runs_itself(p), p
+
+
+def test_no_key_in_the_clear_to_far_servers(lib):
+    from deskhand.model import ModelError
+    with pytest.raises(ModelError, match="https"):
+        lib.add_server("http://models.example.com:8000", "secret")
+
+
+# ---- updates -------------------------------------------------------------------------------
+
+def test_update_only_with_a_true_signature(tmp_path, monkeypatch):
+    import base64, io, json, zipfile
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from deskhand import update
+
+    def release(version, extra=()):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("deskhand/deskhand/__init__.py", f'__version__ = "{version}"\n')
+            z.writestr("deskhand/README.md", "new readme")
+            for name in extra:
+                z.writestr(name, "x")
+        return buf.getvalue()
+
+    key = Ed25519PrivateKey.generate()
+    pub = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    good = release("9.0.0")
+    web = {"api": json.dumps({"tag_name": "v9.0.0", "body": "better", "assets": [
+               {"name": "Deskhand-9.0.0.zip", "browser_download_url": "https://x/zip"},
+               {"name": "Deskhand-9.0.0.zip.sig", "browser_download_url": "https://x/sig"}]}).encode(),
+           "https://x/zip": good, "https://x/sig": base64.b64encode(key.sign(good))}
+    here = tmp_path / "app"
+    (here / "deskhand").mkdir(parents=True); (here / "deskhand" / "old.py").write_text("old")
+    monkeypatch.setattr(update, "_get", lambda url, limit=0: web["api" if "api.github" in url else url])
+    monkeypatch.setattr(update, "root", lambda: here)
+
+    assert update.check() is None and "not connected" in update.can_update()         # no release page: stays quiet
+    monkeypatch.setattr(update, "REPO", "someone/deskhand"); monkeypatch.setattr(update, "PUBLIC_KEY", pub)
+    info = update.check()
+    assert info["version"] == "9.0.0" and info["notes"] == "better"
+    assert update.number("0.10.0") > update.number("0.9.3") and update.number("v1.2") < update.number("1.2.1")
+
+    web["https://x/zip"] = release("9.0.0", ["deskhand/evil.py"])                      # changed after signing
+    with pytest.raises(update.UpdateError, match="not signed"):
+        update.fetch_and_install(info)
+    web["https://x/zip"] = good
+    web["https://x/sig"] = base64.b64encode(Ed25519PrivateKey.generate().sign(good))   # signed by somebody else
+    with pytest.raises(update.UpdateError, match="not signed"):
+        update.fetch_and_install(info)
+    assert (here / "deskhand" / "old.py").exists()
+
+    for bad in (release("9.0.0", ["deskhand/../../escape.py"]), release("9.0.0", ["other/file.py"]), release("8.0.0")):
+        with pytest.raises(update.UpdateError):
+            update.unpack(bad, "9.0.0", tmp_path / "t")
+    assert not (tmp_path / "escape.py").exists()
+
+    web["https://x/sig"] = base64.b64encode(key.sign(good))
+    update.fetch_and_install(info)
+    assert '"9.0.0"' in (here / "deskhand" / "__init__.py").read_text() and not (here / "deskhand" / "old.py").exists()
+    assert (here / "README.md").read_text() == "new readme" and not (here / "deskhand.old").exists()
+
+    (here / ".git").mkdir()
+    assert "git pull" in update.can_update() and update.check() is None
+    web["api"] = json.dumps({"tag_name": "v0.0.1", "assets": []}).encode()
+    (here / ".git").rmdir()
+    assert update.check() is None                                                       # nothing newer

@@ -1,0 +1,326 @@
+"""Models, machines and settings."""
+import re
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QLineEdit, QPlainTextEdit, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QTabWidget,
+                               QVBoxLayout, QWidget)
+
+from .widgets import button, label
+
+
+def spin(lo, hi, val, step, suffix=""):
+    w = QSpinBox()
+    w.setRange(lo, hi)
+    w.setSingleStep(step)
+    w.setValue(val)
+    w.setSuffix(suffix)
+    return w
+
+
+def line(text="", hint=""):
+    w = QLineEdit(text)
+    w.setPlaceholderText(hint)
+    return w
+
+
+def about(m):
+    bits = [f"{m['size'] / 1e9:.1f} GB"] if m["size"] else []
+    bits.append({True: "can see the screen", False: "text only", None: "vision unknown"}[m["vision"]])
+    if m["cloud"]:
+        bits.append("runs on another company's servers")
+    if m.get("hidden"):
+        bits.append("hidden from the menus")
+    return ", ".join(bits)
+
+
+class ModelsDialog(QDialog):
+    """The models of one machine: their options, and three ways to add more."""
+
+    def __init__(self, win, adding=False):
+        super().__init__(win)
+        self.win, self.where = win, win.where
+        self.setWindowTitle(f"Models on {self.where}")
+        self.resize(820, 560)
+        self.list = QListWidget()
+        self.list.setMinimumWidth(300)
+        # Selection, not the current item: a list makes something current by merely getting the focus.
+        self.list.itemSelectionChanged.connect(self._show)
+
+        self.about = label("", "muted")
+        self.nick, self.context = line(), spin(2048, 1_048_576, 16384, 2048, " tokens")
+        self.vision, self.coords = QComboBox(), QComboBox()
+        for t, v in (("Go by what the server says", None), ("Yes", True), ("No", False)):
+            self.vision.addItem(t, v)
+        for t, v in (("Choose by model name", "auto"), ("0–1000 grid", "grid"), ("Screenshot pixels", "pixels")):
+            self.coords.addItem(t, v)
+        self.think = QCheckBox("Think before answering (slower, often better)")
+        form = QFormLayout()
+        form.setVerticalSpacing(12)
+        form.addRow(self.about)
+        form.addRow("Name shown", self.nick)
+        form.addRow("Memory (context)", self.context)
+        form.addRow("", label("More lets it remember longer chats and needs more graphics memory. "
+                              "Applies to Ollama models.", "muted"))
+        form.addRow("Can see pictures", self.vision)
+        form.addRow("Click positions", self.coords)
+        form.addRow("", label("If clicks land in the wrong place, change this.", "muted"))
+        form.addRow(self.think)
+        self.hidden = QCheckBox("Hide from the menus (for servers that are not chat models)")
+        form.addRow(self.hidden)
+        self.save = button("Save", "go", self._save)
+        form.addRow("", self.save)
+        self.form = QWidget()
+        self.form.setLayout(form)
+
+        by_name, by_file, by_server = QWidget(), QWidget(), QWidget()
+        self.name = line("", "hf.co/bartowski/NousResearch_Arete-27B-GGUF:Q4_K_M")
+        f = QFormLayout(by_name)
+        f.addRow(label("Paste a name from ollama.com or Hugging Face. A whole “ollama run …” line or a link works too.",
+                       "muted"))
+        f.addRow("Model", self.name)
+        f.addRow("", button("Download", "go", lambda: self._add("name", name=self.name.text())))
+        self.path, self.eyes = QComboBox(editable=True), line("", "Only for models that see: the mmproj file")
+        self.path.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.path.currentIndexChanged.connect(lambda _: self.eyes.setText(self.path.currentData() or ""))
+        self.file_name = line("", "Optional")
+        f = QFormLayout(by_file)
+        f.addRow(label(f"Use a GGUF file that is already on {self.where}.", "muted"))
+        f.addRow("GGUF file", self.path)
+        f.addRow("Vision file", self.eyes)
+        f.addRow("Name", self.file_name)
+        f.addRow("", button("Import", "go", lambda: self._add("file", path=self.path.currentText(), eyes=self.eyes.text(),
+                                                              name=self.file_name.text())))
+        self.url, self.key = line("", "192.168.1.20:8080"), line("", "The API key, only if the server wants one")
+        self.key.setEchoMode(QLineEdit.Password)
+        f = QFormLayout(by_server)
+        f.addRow(label(f"Ollama, LM Studio and llama.cpp on {self.where} are found by themselves when they use their "
+                       "usual port and no key. Add every other server here: one on another port, one that wants "
+                       "a key, vLLM, or another computer at home.", "muted"))
+        f.addRow("Address", self.url)
+        f.addRow("Key", self.key)
+        f.addRow("", button("Add server", "go", lambda: self._add("server", url=self.url.text(), key=self.key.text())))
+        self.servers = QVBoxLayout()
+        f.addRow(self.servers)
+        for w in (by_name, by_file, by_server):
+            w.layout().setContentsMargins(16, 16, 16, 16)
+            w.layout().setVerticalSpacing(12)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(by_name, "Download")
+        self.tabs.addTab(by_file, "From a file")
+        self.tabs.addTab(by_server, "From a server")
+        self.tabs.currentChanged.connect(self._tab)
+
+        self.bar, self.news = QProgressBar(textVisible=False), label("", "muted")
+        self.cancel = button("Cancel", "", lambda: win.ask("cancel_add"))
+        prog = QHBoxLayout()
+        prog.addWidget(self.news, 1)
+        prog.addWidget(self.cancel)
+        self.bar.hide()
+        self.cancel.hide()
+
+        left = QVBoxLayout()
+        left.addWidget(self.list, 1)
+        self.plus = button("Add a model", "", self._adding)
+        left.addWidget(self.plus)
+        right = QVBoxLayout()
+        right.addWidget(self.form)
+        right.addWidget(self.tabs)
+        right.addStretch()
+        right.addWidget(self.bar)
+        right.addLayout(prog)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 18, 18, 18)
+        lay.setSpacing(18)
+        lay.addLayout(left)
+        lay.addLayout(right, 1)
+        self.fill(win.models)
+        self.fill_servers()
+        if adding or not win.models:
+            self._adding()
+
+    def fill(self, models):
+        keep = self._picked().data(Qt.UserRole)["id"] if self._picked() else self.win.chat.get("model")
+        on_tabs = self.isVisible() and self.tabs.isVisible()
+        self.list.clear()
+        for m in models:
+            it = QListWidgetItem(f"{m['label']}\n{about(m)}")
+            it.setData(Qt.UserRole, m)
+            self.list.addItem(it)
+            if m["id"] == keep:
+                self.list.setCurrentItem(it)
+        if not self._picked() and models:
+            self.list.setCurrentRow(0)
+        if on_tabs:
+            self._adding()
+
+    def fill_servers(self):
+        while self.servers.count():
+            self.servers.takeAt(0).widget().deleteLater()
+        for u in self.win.settings.get("servers", []):
+            self.servers.addWidget(button(f"Remove {u}", "", lambda u=u: self.win.ask("forget_server", url=u)))
+
+    def _picked(self):
+        return next(iter(self.list.selectedItems()), None)
+
+    def _show(self):
+        it = self._picked()
+        if not it:
+            return
+        m = it.data(Qt.UserRole)
+        self.tabs.hide()
+        self.form.show()
+        self.about.setText(f"{m['name']}\nfrom {m['url']}")
+        self.nick.setText(m["label"])
+        self.context.setValue(m["context"])
+        self.context.setEnabled(m["kind"] == "ollama")
+        self.vision.setCurrentIndex(self.vision.findData(m["vision"]) if m["vision"] is not None else 0)
+        self.coords.setCurrentIndex(max(0, self.coords.findData(m["coords"])))
+        self.think.setChecked(m["think"])
+        self.hidden.setChecked(bool(m.get("hidden")))
+
+    def _save(self):
+        m = self._picked().data(Qt.UserRole)
+        o = {"nick": self.nick.text().strip(), "context": self.context.value(), "coords": self.coords.currentData(),
+             "think": self.think.isChecked(), "vision": self.vision.currentData(), "hidden": self.hidden.isChecked()}
+        self.win.ask("model_options", id=m["id"], options=o)
+        self.news.setText("Saved.")
+
+    def _adding(self):
+        self.list.blockSignals(True)
+        self.list.clearSelection()
+        self.list.blockSignals(False)
+        self.form.hide()
+        self.tabs.show()
+        self.name.setFocus()
+
+    def _tab(self, i):
+        if i == 1 and not self.path.count():
+            self.path.setEditText("Looking for files…")
+            self.win.ask("find_gguf", self._files)
+
+    def _files(self, r):
+        self.path.clear()
+        for f in r.get("files", []):
+            self.path.addItem(f["path"], f["eyes"])
+        if not self.path.count():
+            self.path.lineEdit().setPlaceholderText("/path/to/model.gguf")
+
+    def _add(self, how, **a):
+        self.news.setText("Starting…")
+        self.win.ask("add", lambda r: r.get("error") and self.done_adding(r["error"], True), how=how, **a)
+        self.bar.setRange(0, 0)
+        self.bar.show()
+        self.cancel.setVisible(how != "server")
+
+    def progress(self, text, share):
+        self.bar.show()
+        self.cancel.show()
+        self.bar.setRange(0, 0 if share is None else 1000)
+        self.bar.setValue(int((share or 0) * 1000))
+        self.news.setText(text)
+
+    def done_adding(self, text, bad):
+        self.bar.hide()
+        self.cancel.hide()
+        self.news.setText(text)
+
+
+class MachineDialog(QDialog):
+    def __init__(self, parent, m=None):
+        super().__init__(parent)
+        m = m or {}
+        self.setWindowTitle("Machine")
+        self.setMinimumWidth(460)
+        self.name, self.host = line(m.get("name", ""), "Optional"), line(m.get("host", ""), "192.168.1.20 or a host name")
+        self.user, self.port = line(m.get("user", ""), "Your user name on that machine"), spin(1, 65535, int(m.get("port", 22)), 1)
+        self.key = line(m.get("key", ""), "Empty: use your usual SSH keys, or ask for a password")
+        row = QHBoxLayout()
+        row.addWidget(self.key, 1)
+        row.addWidget(button("Browse", "", self._browse))
+        form = QFormLayout()
+        form.setVerticalSpacing(12)
+        form.addRow(label("The Linux computer that runs your models. It must allow SSH logins.", "muted"))
+        for t, w in (("Address", self.host), ("User", self.user), ("Name", self.name), ("Port", self.port), ("Key file", row)):
+            form.addRow(t, w)
+        self.wrong = label("", "bad")
+        box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(14)
+        lay.addLayout(form)
+        lay.addWidget(self.wrong)
+        lay.addWidget(box)
+
+    def _browse(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Key file")
+        if f:
+            self.key.setText(f)
+
+    def accept(self):
+        host = self.host.text().strip()
+        if m := re.fullmatch(r"(?:ssh\s+)?([^@\s]+)@(\S+)", host):          # people paste user@host
+            self.user.setText(m[1])
+            self.host.setText(m[2])
+            host = m[2]
+        if not host or not self.user.text().strip():
+            self.wrong.setText("Fill in the address and the user name.")
+            return
+        self.value = {"name": self.name.text().strip() or host, "host": host, "user": self.user.text().strip(),
+                      "port": self.port.value(), "key": self.key.text().strip()}
+        super().accept()
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, win, notes=None):
+        super().__init__(win)
+        s = win.settings
+        self.setWindowTitle(f"Settings for {win.where}")
+        self.setMinimumWidth(460)
+        self.commands = QCheckBox("Models may propose terminal commands")
+        self.commands.setChecked(s["commands"])
+        self.steps = spin(1, 1000, s["max_steps"], 10)
+        self.side = spin(640, 3840, s["image_side"], 64, " px")
+        form = QFormLayout()
+        form.setVerticalSpacing(12)
+        form.addRow(self.commands)
+        form.addRow("Step limit per message", self.steps)
+        form.addRow("Screenshot size", self.side)
+        form.addRow("", label("Larger makes small text readable for the model, but every step takes longer.", "muted"))
+        self.protected = QPlainTextEdit("\n".join(s.get("protected", [])))
+        self.protected.setPlaceholderText("One file or folder per line, for example ~/Documents/tax")
+        self.protected.setMinimumHeight(130)
+        self.protected.setStyleSheet("QPlainTextEdit { background: white; border: 1px solid #cfd8d5; border-radius: 8px; padding: 6px; }")
+        form.addRow(label(f"Protected files and folders on {win.where}", "title"))
+        form.addRow(self.protected)
+        form.addRow(label(
+            "Models cannot read or change these with their file tools. "
+            + ("Commands run in a box where these places are empty. " if s.get("fenced") else
+               "A command that names one of them is refused, which stops mistakes but not a determined model. ")
+            + "A model that uses the mouse and keyboard is told to leave them alone, but only your watching "
+            "and the Stop button enforce that. Deskhand's own settings are always protected.", "muted"))
+        self.notes = QPlainTextEdit("\n".join(notes or []))
+        self.notes.setPlaceholderText("Nothing yet. The models add notes as they work for you; you can also write your own.")
+        self.notes.setMinimumHeight(130)
+        self.notes.setStyleSheet(self.protected.styleSheet())
+        form.addRow(label("What the models have learned", "title"))
+        form.addRow(self.notes)
+        form.addRow(label("One note per line. Models save your preferences and what they found out about this "
+                          "machine, and read these notes in every chat. Change or delete anything here.", "muted"))
+        box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(18)
+        lay.addLayout(form)
+        lay.addWidget(box)
+
+    def memory(self):
+        return [n.strip() for n in self.notes.toPlainText().splitlines() if n.strip()]
+
+    def value(self):
+        return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),
+                "protected": [p.strip() for p in self.protected.toPlainText().splitlines() if p.strip()]}

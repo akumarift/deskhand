@@ -1,0 +1,847 @@
+"""The window: machines and chats on the left, the talk in the middle, the live screen on the right."""
+import os
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QTextCursor
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout,
+                               QWidget)
+
+from . import link, update
+from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
+from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
+from .widgets import CARDS, ON_LINUX, STYLE, arrows, Input, LiveView, Marker, Panel, Prose, button, clip, label
+
+HERE = "This computer"
+MODES = [(ASK_ALL, "Ask before every change"), (ASK_COMMANDS, "Ask before commands"), (ASK_NEVER, "Never ask")]
+TIPS = ["Files are changed, commands run and clicks made only after you allow each one.",
+        "Files in the working folder and clicks go ahead without asking. Commands still wait for you.",
+        "Everything goes ahead at once, commands included."]
+BUSY = {"starting": "Starting", "looking": "Looking at the screen", "thinking": "Thinking", "acting": "Working",
+        "waiting": "Waiting for you", "paused": "Paused", "asking": "Has a question"}
+
+
+class Post(QObject):
+    """Moves work from other threads into the window's thread."""
+    call = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.call.connect(lambda fn: fn())
+
+    def wait(self, fn):
+        done, box = threading.Event(), []
+
+        def run():
+            try:
+                box.append(fn())
+            finally:
+                done.set()
+        self.call.emit(run)
+        done.wait()
+        return box[0] if box else None
+
+
+class Owner:
+    """Asks the person the questions that come up while connecting."""
+
+    def __init__(self, win):
+        self.w = win
+
+    def _yes(self, text, yes):
+        return self.w.post.wait(lambda: confirm(self.w, text, yes))
+
+    def trust(self, text):
+        return self._yes(text, "Connect")
+
+    def install(self, text):
+        return self._yes(text, "Install")
+
+    def password(self, text):
+        def ask():
+            pw, ok = QInputDialog.getText(self.w, "Sign in", text, QLineEdit.Password)
+            return pw if ok else None
+        return self.w.post.wait(ask)
+
+    def progress(self, text):
+        self.w.post.call.emit(lambda: self.w.show_blank(text))
+
+
+class Main(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.cfg, self.post = ViewerSettings.load(), Post()
+        self.link, self.where, self.local, self.attempt = None, "", False, 0
+        self.settings, self.models, self.chat, self.state = {}, [], {}, {"name": "idle", "chat": "", "screen": False}
+        self.rows, self.speaker, self.live_row, self.models_dialog, self.origin = [], "", None, None, (0, 0)
+        self.since, self.aside = 0.0, False
+        self.panel, self.markers = Panel(), [Marker(), Marker()]
+        self.setObjectName("main")
+        self.setWindowTitle("Deskhand")
+        area = self.screen().availableGeometry()
+        self.resize(min(1360, area.width() - 60), min(860, area.height() - 60))
+        self.setMinimumSize(760, 520)
+        self._build()
+        self.panel.allow.connect(lambda: self._answer("allow"))
+        self.panel.skip.connect(lambda: self._answer("skip"))
+        self.panel.pause.connect(lambda: self.ask("pause"))
+        self.panel.stop.connect(lambda: self.ask("stop"))
+        self.panel.moved.connect(self._track_panel)
+        self.clock = QTimer(self, interval=1000, timeout=self._tick)
+        self.clock.start()
+        self._fill_machines()
+        QTimer.singleShot(0, self._first_connection)
+        QTimer.singleShot(4000, self._look_for_update)
+        self.news_clock = QTimer(self, interval=24 * 3600 * 1000, timeout=self._look_for_update)
+        self.news_clock.start()
+
+    # ---- layout ----------------------------------------------------------------------
+    def _build(self):
+        self.machine = QComboBox()
+        self.machine.setAccessibleName("Machine")
+        self.machine.activated.connect(self._pick_machine)
+        self.edit = button("Edit", "", self._edit_machine)
+        self.chats = QListWidget()
+        self.chats.setAccessibleName("Chats")
+        self.chats.itemClicked.connect(lambda it: self.open_chat(it.data(Qt.UserRole)))
+        self.chats.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.chats.customContextMenuRequested.connect(self._chat_menu)
+        self.chats.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.new = button("New chat", "", self.new_chat)
+        side = QFrame(objectName="side")
+        side.setFixedWidth(236)
+        row = QHBoxLayout()
+        row.addWidget(self.machine, 1)
+        row.addWidget(self.edit)
+        s = QVBoxLayout(side)
+        s.setContentsMargins(12, 14, 12, 14)
+        s.setSpacing(10)
+        s.addWidget(label("Machine", "muted"))
+        s.addLayout(row)
+        s.addWidget(self.new)
+        s.addWidget(self.chats, 1)
+        self.update_btn, self.new_version = button("", "go", self._update), None
+        self.update_btn.hide()
+        s.addWidget(self.update_btn)
+        self.models_btn = button("Models", "", self.open_models)
+        self.set_btn = button("Settings", "", self.open_settings)
+        foot = QHBoxLayout()
+        foot.addWidget(self.models_btn)
+        foot.addWidget(self.set_btn)
+        s.addLayout(foot)
+
+        self.title = label("", "title", False)
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.folder = button("", "mini", self._pick_folder, "The folder this chat works in. Click to change it.")
+        self.watch = button("Watch screen", "", None)
+        self.watch.setCheckable(True)
+        self.watch.toggled.connect(self._watch)
+        head = QHBoxLayout()
+        head.addWidget(self.title, 1)
+        head.addWidget(self.folder)
+        head.addWidget(self.watch)
+
+        self.feed = QWidget(objectName="feed")
+        self.list = QVBoxLayout(self.feed)
+        self.list.setContentsMargins(0, 4, 10, 4)
+        self.list.setSpacing(10)
+        self.list.addStretch()
+        self.scroll = QScrollArea(widgetResizable=True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.feed)
+        self.stick = True                                  # follow the end unless scrolled up
+        bar = self.scroll.verticalScrollBar()
+        bar.valueChanged.connect(lambda v: setattr(self, "stick", v >= bar.maximum() - 40))
+        bar.rangeChanged.connect(lambda _, hi: self.stick and bar.setValue(hi))
+
+        self.blank = QWidget()
+        b = QVBoxLayout(self.blank)
+        b.addStretch(2)
+        self.blank_text = label("", "", True, True)
+        self.blank_text.setAlignment(Qt.AlignCenter)
+        self.blank_btn = button("", "go", lambda: self.blank_do and self.blank_do())
+        b.addWidget(self.blank_text)
+        b.addWidget(self.blank_btn, 0, Qt.AlignCenter)
+        b.addStretch(3)
+        self.blank_do = None
+
+        self.warn = label("", "warn")
+        self.warn.hide()
+        self.status = label("", "muted")
+        self.allow, self.skip = button("Allow", "allow", lambda: self._answer("allow")), button("Skip", "", lambda: self._answer("skip"))
+        self.go_on, self.stop = button("Continue", "allow", lambda: self._answer("resume")), button("Stop", "stop", lambda: self.ask("stop"))
+        bar_row = QHBoxLayout()
+        bar_row.addWidget(self.status, 1)
+        for w in (self.allow, self.skip, self.go_on, self.stop):
+            bar_row.addWidget(w)
+            w.hide()
+
+        self.input = Input()
+        self.input.submit.connect(lambda: self.send())
+        self.model, self.screen_model, self.mode = QComboBox(), QComboBox(), QComboBox()
+        for w, n in ((self.model, "Model"), (self.screen_model, "Model for the screen"), (self.mode, "When to ask you")):
+            w.setAccessibleName(n)
+            w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            w.setMinimumContentsLength(8)
+        self.model.setToolTip("The model you talk to. You can switch at any time, also in the middle of a chat.")
+        self.screen_model.setToolTip("The model that uses the mouse and keyboard. It must be able to see pictures.")
+        self.model.activated.connect(lambda _: self._choose_model("model", self.model))
+        self.screen_model.activated.connect(lambda _: self._choose_model("screen_model", self.screen_model))
+        for (v, t), tip in zip(MODES, TIPS):
+            self.mode.addItem(t, v)
+            self.mode.setItemData(self.mode.count() - 1, tip, Qt.ToolTipRole)
+        self.mode.activated.connect(self._choose_mode)
+        self.use = button("Use the screen", "", lambda: self.send("screen"),
+                          "Send this straight to the screen: the model works with mouse and keyboard until it is done.")
+        self.go = button("Send", "go", lambda: self.send())
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        tools.addWidget(self.model, 3)
+        tools.addWidget(self.screen_model, 3)
+        tools.addWidget(self.mode, 3)
+        send = QVBoxLayout()
+        send.setSpacing(6)
+        send.addWidget(self.go)
+        send.addWidget(self.use)
+        write = QHBoxLayout()
+        write.setSpacing(10)
+        write.addWidget(self.input, 1)
+        write.addLayout(send)
+        self.composer = QFrame(objectName="composer")
+        c = QVBoxLayout(self.composer)
+        c.setContentsMargins(12, 10, 12, 12)
+        c.addLayout(write)
+        c.addLayout(tools)
+
+        mid = QWidget()
+        m = QVBoxLayout(mid)
+        m.setContentsMargins(20, 14, 20, 16)
+        m.setSpacing(10)
+        m.addLayout(head)
+        m.addWidget(self.warn)
+        m.addWidget(self.scroll, 1)
+        m.addWidget(self.blank, 1)
+        m.addLayout(bar_row)
+        m.addWidget(self.composer)
+        self.live = LiveView()
+        self.live.hide()
+        self.split = QSplitter()
+        self.split.addWidget(mid)
+        self.split.addWidget(self.live)
+        self.split.setChildrenCollapsible(False)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(side)
+        lay.addWidget(self.split, 1)
+        self._sync()
+
+    # ---- machines ----------------------------------------------------------------------
+    def _fill_machines(self):
+        self.machine.clear()
+        if ON_LINUX:
+            self.machine.addItem(HERE, None)
+        for m in self.cfg.machines:
+            self.machine.addItem(m["name"], m)
+        self.machine.addItem("Add a machine…", "add")
+        self.machine.setCurrentIndex(max(0, self.machine.findText(self.where or self.cfg.last)))
+        self.edit.setEnabled(isinstance(self.machine.currentData(), dict))
+
+    def _first_connection(self):
+        if self.machine.currentData() == "add":
+            self.show_blank("Add the Linux computer that runs your models.\nYou connect to it over SSH.",
+                            "Add a machine", self._add_machine)
+        else:
+            self.connect_to()
+
+    def _pick_machine(self, _=None):
+        if self.machine.currentData() == "add":
+            self._add_machine()
+        elif self.machine.currentText() != self.where or not self.link:
+            self.connect_to()
+
+    def _add_machine(self):
+        d = MachineDialog(self)
+        if d.exec():
+            self.cfg.machines = [m for m in self.cfg.machines if m["name"] != d.value["name"]] + [d.value]
+            self.where = d.value["name"]
+            self.cfg.save()
+            self._fill_machines()
+            self.connect_to()
+        else:
+            self._fill_machines()
+
+    def _edit_machine(self):
+        m = self.machine.currentData()
+        menu = QMenu(self)
+        change, drop = menu.addAction("Change…"), menu.addAction(f"Remove {m['name']} from this list")
+        what = menu.exec(self.edit.mapToGlobal(self.edit.rect().bottomLeft()))
+        if what is change:
+            d = MachineDialog(self, m)
+            if not d.exec():
+                return
+            self.cfg.machines[self.cfg.machines.index(m)] = d.value
+            self.where = d.value["name"]
+        elif what is drop:
+            self.cfg.machines.remove(m)
+            self.where = ""
+        else:
+            return
+        self.cfg.save()
+        self._drop_link()
+        self._fill_machines()
+        self._first_connection()
+
+    def _drop_link(self):
+        self.attempt += 1
+        if self.link:
+            self.link.close()
+        self.link, self.chat, self.models = None, {}, []
+        self.state = {"name": "idle", "chat": "", "screen": False}
+        self._come_back()
+        self._sync()
+
+    def connect_to(self):
+        m, name = self.machine.currentData(), self.machine.currentText()
+        self._drop_link()
+        n, self.where = self.attempt, name
+        self.edit.setEnabled(isinstance(m, dict))
+        self.watch.setChecked(False)
+        self.chats.clear()
+        self.show_blank(f"Connecting to {name}…" if m else "Starting…")
+
+        def on_event(msg):
+            self.post.call.emit(lambda: self.attempt == n and self._event(msg))
+
+        def work():
+            try:
+                got = link.open_ssh(m, on_event, Owner(self)) if m else link.open_local(on_event)
+            except Exception as e:
+                text = str(e) or type(e).__name__
+                self.post.call.emit(lambda: self.attempt == n and self.show_blank(text, "Try again", self.connect_to))
+                return
+            self.post.call.emit(lambda: self._connected(got, m) if self.attempt == n else got.close())
+        threading.Thread(target=work, daemon=True).start()
+
+    def _connected(self, got, m):
+        self.link, self.local = got, m is None
+        self.cfg.last = self.where
+        self.cfg.save()
+        got.start()
+        self.ask("hello", self._welcome, local=self.local)
+
+    def _welcome(self, r):
+        self.settings = r["settings"]
+        self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
+        self._chat_list(r["chats"])
+        self.find_models()
+        if r["busy"]:
+            self.open_chat(r["state"]["chat"], then=lambda: self._on_state(r["state"]))
+        else:
+            self.new_chat()
+
+    # ---- requests -----------------------------------------------------------------------
+    def ask(self, op, then=None, **args):
+        if not self.link:
+            return
+        n = self.attempt
+
+        def reply(msg):
+            def run():
+                if self.attempt != n:
+                    return
+                if msg.get("error"):
+                    self._warn(msg["error"])
+                if then and (then.__name__ == "<lambda>" or not msg.get("error")):
+                    then(msg)
+            self.post.call.emit(run)
+        self.link.ask(op, reply, **args)
+
+    def find_models(self):
+        self.ask("models", self._on_models)
+
+    def _on_models(self, r):
+        self.models = r["models"]
+        for box, first in ((self.model, None), (self.screen_model, "Screen: same model")):
+            box.clear()
+            if first:
+                box.addItem(first, "")
+            for m in menu_models(self.models, screen=box is self.screen_model):
+                box.addItem(("Screen: " if first else "") + m["label"], m["id"])
+                box.setItemData(box.count() - 1, f"{m['name']}\n{m['url']}", Qt.ToolTipRole)
+            box.addItem("Look again", "again") if not first else None
+            box.addItem("Add a model…", "add")
+        self._show_models()
+        if self.models_dialog:
+            self.models_dialog.fill(self.models)
+
+    def _show_models(self):
+        """Point the menus at the models of this chat, and say what needs saying about them."""
+        c = self.chat
+        if not c:
+            return
+        ids = [m["id"] for m in menu_models(self.models)]
+        if ids and c["model"] not in ids:
+            c["model"] = ids[0]
+            self.ask("set_chat", id=c["id"], change={"model": ids[0]})
+        self.model.setCurrentIndex(self.model.findData(c["model"]))
+        self.screen_model.setCurrentIndex(max(0, self.screen_model.findData(c["screen_model"])))
+        used = [m for m in self.models if m["id"] in (c["model"], c["screen_model"])]
+        far = [m["label"] for m in used if m["cloud"]]
+        self.warn.setVisible(bool(far))
+        if far:
+            self._warn(f"{' and '.join(far)} runs on servers outside your network. "
+                       "Your messages, files and screenshots would go there.")
+        self._sync()
+
+    def _choose_model(self, key, box):
+        v = box.currentData()
+        if v in ("add", "again"):
+            self._show_models()
+            self.open_models(adding=True) if v == "add" else self.find_models()
+            return
+        self.chat[key] = v
+        self.ask("set_chat", id=self.chat["id"], change={key: v})
+        self._show_models()
+
+    def _choose_mode(self, _):
+        v = self.mode.currentData()
+        if v == ASK_NEVER:
+            text = (f"The model will change files, run commands and click on {self.where} without asking you first.\n\n"
+                    "Local models make mistakes, and a web page or file can contain text that misleads them.")
+            if not confirm(self, text, "Never ask"):
+                self.mode.setCurrentIndex(self.mode.findData(self.settings["mode"]))
+                return
+        self.settings["mode"] = v
+        self.ask("settings", change={"mode": v})
+
+    def open_models(self, adding=False):
+        if not self.link:
+            return
+        self.models_dialog = ModelsDialog(self, adding)
+        self.models_dialog.exec()
+        self.models_dialog = None
+
+    def open_settings(self):
+        if not self.link or not self.settings:
+            return
+        def show(r):
+            d = SettingsDialog(self, r.get("notes"))
+            if d.exec():
+                self.ask("settings", change=d.value())
+                if "notes" in r and d.memory() != r["notes"]:
+                    self.ask("set_memory", notes=d.memory())
+        self.ask("memory", show)
+
+    # ---- updates ------------------------------------------------------------------------
+    def _look_for_update(self):
+        def look():
+            if info := update.check():
+                self.post.call.emit(lambda: self._offer_update(info))
+        threading.Thread(target=look, daemon=True).start()
+
+    def _offer_update(self, info):
+        self.new_version = info
+        self.update_btn.setText(f"Update to {info['version']}")
+        self.update_btn.show()
+
+    def _update(self):
+        info = self.new_version
+        text = (f"Deskhand {info['version']} is available. Install it now?\n\nThe window closes and opens again. "
+                "Your machines are offered the same update when you connect to them.")
+        if info["notes"].strip():
+            text += "\n\nWhat is new:\n" + info["notes"].strip()[:800]
+        if QMessageBox.question(self, "Update", text, QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.update_btn.setEnabled(False)
+
+        def done(error):
+            if error:
+                self.update_btn.setEnabled(True)
+                self.update_btn.setText(f"Update to {info['version']}")
+                QMessageBox.warning(self, "Update", error)
+            else:
+                update.restart()
+                QApplication.quit()
+
+        def work():
+            try:
+                update.fetch_and_install(info, lambda t: self.post.call.emit(lambda: self.update_btn.setText(t)))
+                self.post.call.emit(lambda: done(""))
+            except update.UpdateError as e:
+                self.post.call.emit(lambda e=e: done(str(e)))
+            except Exception as e:
+                self.post.call.emit(lambda e=e: done(f"The update did not work: {type(e).__name__}: {e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---- chats --------------------------------------------------------------------------
+    def _chat_list(self, chats):
+        self.chats.clear()
+        for c in chats:
+            it = QListWidgetItem(clip(c["title"], 26))
+            it.setToolTip(c["title"])
+            it.setData(Qt.UserRole, c["id"])
+            self.chats.addItem(it)
+            if c["id"] == self.chat.get("id"):
+                self.chats.setCurrentItem(it)
+                self.chat["title"] = c["title"]
+                self.title.setText(c["title"])
+
+    def _chat_menu(self, at):
+        it = self.chats.itemAt(at)
+        if not it:
+            return
+        menu = QMenu(self)
+        drop = menu.addAction("Delete this chat")
+        if menu.exec(self.chats.mapToGlobal(at)) is drop:
+            if confirm(self, f"Delete “{it.toolTip()}”? This cannot be undone.", "Delete"):
+                id_ = it.data(Qt.UserRole)
+                self.ask("delete_chat", lambda r: id_ == self.chat.get("id") and not r.get("error") and self.new_chat(), id=id_)
+
+    def new_chat(self):
+        self.chats.setCurrentItem(None)
+        self.ask("new_chat", self._show_chat)
+
+    def open_chat(self, id_, then=None):
+        def got(r):
+            self._show_chat(r)
+            if then:
+                then()
+        self.ask("open_chat", got, id=id_)
+
+    def _show_chat(self, r):
+        self.chat = r["chat"]
+        self._clear_rows()
+        self.stick = True
+        self.title.setText(self.chat["title"])
+        self.folder.setText(clip(self.chat["folder"], 44))
+        for i, it in enumerate(self.chat["items"]):
+            self._put(i, it)
+        self.show_blank("" if self.chat["items"] else "What shall we work on?")
+        self._show_models()
+        self._on_state(self.state)
+        self.input.setFocus()
+
+    def _clear_rows(self):
+        self._drop_live()
+        while self.list.count() > 1:
+            w = self.list.takeAt(0).widget()
+            w.setParent(None)
+            w.deleteLater()
+        self.rows, self.speaker = [], ""
+
+    def _put(self, i, it):
+        if i < len(self.rows):
+            w = self.rows[i]
+            if hasattr(w, "refresh"):
+                w.refresh(it)
+            return
+        self._drop_live()
+        if it["t"] == "text":                    # name the model where it starts or changes, not every time
+            w = Prose(it["text"], it.get("model", "") if it.get("model") != self.speaker else "")
+            self.speaker = it.get("model") or self.speaker
+        else:
+            w = CARDS[it["t"]](it)
+            if it["t"] == "user":
+                self.speaker = ""
+        self.rows.append(w)
+        self.list.insertWidget(self.list.count() - 1, w)
+
+    def _drop_live(self):
+        if self.live_row:
+            self.list.removeWidget(self.live_row)
+            self.live_row.setParent(None)
+            self.live_row.deleteLater()
+            self.live_row = None
+
+    def _pick_folder(self):
+        if not self.chat:
+            return
+        text, ok = QInputDialog.getText(self, "Working folder", f"Folder on {self.where}:", QLineEdit.Normal,
+                                        self.chat["folder"])
+        if ok and text.strip():
+            self.ask("set_chat", id=self.chat["id"], change={"folder": text.strip()})
+
+    def show_blank(self, text, action="", do=None):
+        """The middle of the window when there is no conversation to show."""
+        on = bool(text)
+        self.blank.setVisible(on)
+        self.scroll.setVisible(not on)
+        self.blank_text.setObjectName("big" if text == "What shall we work on?" else "")
+        self.blank_text.style().polish(self.blank_text)
+        self.blank_text.setText(text)
+        self.blank_btn.setVisible(bool(action))
+        self.blank_btn.setText(action)
+        self.blank_do = do
+
+    # ---- sending and answering --------------------------------------------------------------
+    def _mine(self):
+        return self.state["name"] != "idle" and self.state["chat"] == self.chat.get("id")
+
+    def send(self, kind="chat"):
+        text = self.input.toPlainText().strip()
+        if not self.link or not self.chat:
+            return
+        if not text:
+            if self.state["name"] == "paused" and self._mine():
+                self._answer("resume")
+            return
+        if not self.models:
+            self.open_models(adding=True)
+            return
+        self.warn.hide()
+        self.input.clear()
+
+        def sent(r):
+            if r.get("error"):                  # give the words back rather than losing them
+                self.input.setPlainText(text)
+                self.input.moveCursor(QTextCursor.End)
+        self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind)
+
+    def _answer(self, kind):
+        self.allow.hide()
+        self.skip.hide()
+        self.panel.set_waiting(False)
+        self.ask("answer", kind=kind)
+
+    # ---- news from the engine ------------------------------------------------------------------
+    def _event(self, e):
+        ev, mine = e["ev"], e.get("chat") == self.chat.get("id")
+        if ev == "item" and mine:
+            self.show_blank("")
+            self._put(e["i"], e["item"])
+            if e["item"]["t"] == "step" and e["item"]["status"] == "waiting":
+                self.panel.thought.setText(clip(e["item"]["thought"], 280))
+        elif ev == "stream" and mine:
+            self._stream(e["text"], e["thought"])
+        elif ev == "state":
+            self._on_state(e)
+        elif ev == "point":
+            self._point(e)
+        elif ev == "dodge":
+            mid = self.panel.screen().availableGeometry().center().x()
+            self.panel.dock(right=self.panel.geometry().center().x() < mid)
+            self.ask("ack", n=e["ack"])
+        elif ev == "frame":
+            self.live.frame(e["jpeg"])
+            self.ask("frame_ok")
+        elif ev == "noscreen":
+            self.live.say(e["text"])
+        elif ev == "chats":
+            self._chat_list(e["chats"])
+        elif ev == "chat" and e["chat"]["id"] == self.chat.get("id"):
+            self.chat.update(e["chat"])
+            self.folder.setText(clip(self.chat["folder"], 44))
+            self._show_models()
+        elif ev == "models":
+            self._on_models(e)
+        elif ev == "settings":
+            self.settings = e["settings"]
+            self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
+            if self.models_dialog:
+                self.models_dialog.fill_servers()
+        elif ev == "adding" and self.models_dialog:
+            self.models_dialog.progress(e["text"], e["share"])
+        elif ev == "added":
+            if self.models_dialog:
+                self.models_dialog.done_adding(e["text"], e["bad"])
+            else:
+                self._warn(e["text"])
+        elif ev == "error":
+            self._warn(e["text"])
+        elif ev == "lost":
+            self._drop_link()
+            self.show_blank(f"The connection to {self.where} was lost.\nWork there waits until you are back.",
+                            "Connect again", self.connect_to)
+
+    def _stream(self, text, thought):
+        if self.aside:
+            if thought:
+                self.panel.thought.setText(clip(thought, 280))
+                self.panel.fit()
+            return
+        if not text and not thought:
+            self._drop_live()
+            return
+        if not self.live_row:
+            self.live_row = Prose()
+            self.list.insertWidget(self.list.count() - 1, self.live_row)
+            self.show_blank("")
+        self.live_row.set(text)
+        self.live_row.who.setVisible(not text)
+        self.live_row.who.setText("Thinking: " + clip(thought[-400:], 400))
+
+    def _on_state(self, s):
+        if s["name"] != self.state["name"]:
+            self.since = time.monotonic()
+        self.state = s
+        name, mine = s["name"], self._mine()
+        on_screen = s["screen"] and name in ("starting", "looking", "thinking", "acting", "waiting")
+        if self.local and on_screen:
+            self._step_aside(s)
+        else:
+            self._come_back()
+            if on_screen and mine and not self.local and not self.watch.isChecked():
+                self.watch.setChecked(True)
+        self._sync()
+        self._tick()
+
+    def _sync(self):
+        name, mine, up = self.state["name"], self._mine(), bool(self.link and self.chat)
+        self.allow.setVisible(mine and name == "waiting")
+        self.skip.setVisible(mine and name == "waiting")
+        self.go_on.setVisible(mine and name == "paused")
+        self.stop.setVisible(name != "idle" and up)
+        for w in (self.input, self.model, self.screen_model, self.mode, self.watch, self.new, self.folder, self.models_btn,
+                  self.set_btn):
+            w.setEnabled(up)
+        self.composer.setVisible(up)
+        self.folder.setVisible(up)
+        self.watch.setVisible(up)
+        self.use.setEnabled(up and name == "idle")
+        self.go.setEnabled(up and (name == "idle" or mine))
+        busy = mine and name not in ("idle", "waiting", "paused", "asking")
+        self.input.setPlaceholderText(
+            "No models yet. Press Send to add one." if up and not self.models and self.model.count() else
+            "Or say what to do instead" if mine and name == "waiting" else
+            "Your answer" if mine and name == "asking" else
+            "Add something while it works" if busy else "Write a message")
+
+    def _tick(self):
+        name, secs = self.state["name"], int(time.monotonic() - self.since)
+        text = BUSY.get(name, "")
+        if name in ("thinking", "acting") and secs > 2:
+            text += f", {secs} s"
+            if name == "thinking" and secs > 20 and not self.live_row:
+                text += ". The first answer can take a while: the model is being loaded."
+        if name != "idle" and not self._mine():
+            text = f"Another chat is busy. {text}"
+        self.status.setText(text)
+        if self.aside:
+            self.panel.state.setText("Allow this step?" if name == "waiting" else text)
+
+    def _warn(self, text):
+        self.warn.setText(text)
+        self.warn.show()
+
+    # ---- the live screen ------------------------------------------------------------------
+    def _watch(self, on):
+        self.live.setVisible(on)
+        self.watch.setText("Hide screen" if on else "Watch screen")
+        if on:
+            self.live.say("Waiting for the first picture…")
+            w = self.split.width()
+            self.split.setSizes([int(w * 0.42), int(w * 0.58)])
+        self.ask("watch", on=on)
+
+    # ---- working on this very screen: the window steps aside for a small panel -------------------
+    def _step_aside(self, s):
+        if not self.aside:
+            self.aside = True
+            self.panel.thought.setText("")
+            self.watch.setChecked(False)
+            self.hide()
+            self.panel.show()
+            self.panel.fit()
+            self.panel.dock()
+        self.panel.raise_()
+        self.panel.set_waiting(s["name"] == "waiting")
+        if s["name"] == "thinking":
+            self.panel.act.setText("Deciding the next step")
+            self.panel.thought.setText("")
+        elif s["detail"]:
+            self.panel.act.setText(clip(s["detail"], 260))
+        elif s["name"] == "starting":
+            self.panel.act.setText("Starting")
+        self.panel.fit()
+
+    def _come_back(self):
+        if not self.aside:
+            return
+        self.aside = False
+        for m in self.markers:
+            m.hide()
+        self.panel.hide()
+        self.ask("rect", rect=None)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+
+    def _screen(self):
+        for s in QGuiApplication.screens():
+            if (s.geometry().x(), s.geometry().y()) == tuple(self.origin):
+                return s
+        return QGuiApplication.primaryScreen()
+
+    def _point(self, e):
+        self.live.point(e["points"], e["size"])
+        if not self.local:
+            return
+        self.origin = e["origin"]
+        s = self._screen()                       # the engine counts real pixels, Qt counts scaled ones
+        for i, m in enumerate(self.markers):
+            if i < len(e["points"]):
+                x, y = e["points"][i]
+                r = s.devicePixelRatio()
+                m.move(s.geometry().x() + round(x / r) - m.D // 2, s.geometry().y() + round(y / r) - m.D // 2)
+                m.show()
+            else:
+                m.hide()
+        self.panel.raise_()
+        QApplication.processEvents()
+        self.ask("ack", n=e["ack"])
+
+    def _track_panel(self):
+        if not (self.local and self.panel.isVisible()):
+            return
+        s, g = self._screen(), self.panel.frameGeometry()
+        r = s.devicePixelRatio()
+        self.ask("rect", rect=[round((g.x() - s.geometry().x()) * r), round((g.y() - s.geometry().y()) * r),
+                               round(g.width() * r), round(g.height() * r)])
+
+    def closeEvent(self, e):
+        if self.link and self._mine() and self.state["name"] not in ("paused", "asking"):
+            if not confirm(self, "It is still working. If you close the window, it waits after the current step "
+                                   "until you open Deskhand again.", "Close"):
+                e.ignore()
+                return
+        if self.link:
+            self.link.close()
+        e.accept()
+        QApplication.quit()
+
+
+def confirm(win, text, yes):
+    b = QMessageBox(win)
+    b.setTextFormat(Qt.PlainText)
+    b.setWindowTitle("Deskhand")
+    b.setText(text)
+    ok = b.addButton(yes, QMessageBox.AcceptRole)
+    b.addButton("Cancel", QMessageBox.RejectRole)
+    b.exec()
+    return b.clickedButton() is ok
+
+
+def main():
+    if ON_LINUX:
+        # Wayland does not let a program place its own windows; X mode does, and works there too.
+        os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
+    if ON_LINUX and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print("Deskhand is a window, and this terminal has no screen to show it on (you are probably connected "
+              "over SSH).\n\n"
+              "  - On your Windows PC: unpack the Deskhand zip, double-click start-windows.bat and add this machine.\n"
+              "  - Or sit at this machine and open Deskhand from its programs.\n\n"
+              "Nothing else is needed here: the part that does the work starts by itself when a window connects.")
+        return 1
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("Deskhand")
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE + arrows())
+    win = Main()
+    win.show()
+    return app.exec()

@@ -1,0 +1,14 @@
+# Changes
+
+## 0.4.0
+- Notes: models remember your preferences and what they learned about the machine. You allow each note, and can read and edit them all in Settings.
+- Updates: the window finds new releases and installs them after checking their signature; your machines are offered the same version when you connect.
+- Safer: files the system runs by itself ask before they are changed; keys are not sent unprotected to far servers.
+
+## 0.3.0
+- Protected files and folders (Settings).
+- Servers that want a key say so; models can be hidden from the menus; a clear message when a model cannot see the screen.
+- Starting the window from an SSH terminal explains where to open it instead of crashing.
+
+## 0.2.0
+- First version.

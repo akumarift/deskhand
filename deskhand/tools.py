@@ -1,0 +1,244 @@
+"""What the chat model can do with files and the terminal."""
+import difflib
+import json
+import os
+import re
+from pathlib import Path
+
+
+class ToolError(ValueError):
+    """Told to the model so it can correct itself."""
+
+
+def _p(**props):
+    return {k: {"type": t, "description": d} for k, (t, d) in props.items()}
+
+
+TOOLS = {
+    "list_files": ("List a folder.", _p(path=("string", "folder; . is the working folder")), ["path"]),
+    "read_file": ("Read a text file. Long files come in parts.",
+                  _p(path=("string", "file to read"), start=("integer", "first line, default 1")), ["path"]),
+    "search": ("Find a regular expression in the files of a folder.",
+               _p(pattern=("string", "what to find"), path=("string", "folder or file, default .")), ["pattern"]),
+    "write_file": ("Create a file or replace all of it.",
+                   _p(path=("string", "file to write"), content=("string", "the whole new content")), ["path", "content"]),
+    "edit_file": ("Replace one piece of a file. old_text must match the file exactly and occur once.",
+                  _p(path=("string", "file to change"), old_text=("string", "text to replace"),
+                     new_text=("string", "text to put there")), ["path", "old_text", "new_text"]),
+    "run_command": ("Run a bash command in the working folder and read its output. End it with & to open a program.",
+                    _p(command=("string", "the command")), ["command"]),
+    "use_screen": ("Hand a job to the screen operator, who sees this computer's screen and uses its mouse and keyboard. "
+                   "Use it for things that need a program's window or a website.",
+                   _p(task=("string", "the complete job in words, with everything the operator needs to know")), ["task"]),
+    "remember": ("Save one short note for future chats: a lasting preference the owner stated, a correction, or how "
+                 "something is done on this computer. Never passwords, keys or other secrets.",
+                 _p(note=("string", "one fact in one sentence")), ["note"]),
+    "forget": ("Delete one of your saved notes.", _p(number=("integer", "the number of the note")), ["number"]),
+}
+READERS = {"list_files", "read_file", "search"}
+NOTES = {"remember", "forget"}
+# Files that the system runs by itself: changing one is as good as running a command.
+STARTUP = re.compile(r"(^|/)\.(bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|xprofile|xsessionrc|"
+                     r"pam_environment|inputrc|gitconfig)$|(^|/)\.config/(autostart|systemd|fish|git)(/|$)|"
+                     r"(^|/)\.local/(bin|share/applications)(/|$)|(^|/)\.git/hooks(/|$)|(^|/)\.vscode/tasks\.json$")
+SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build"}
+
+
+def specs(names):
+    return [{"type": "function", "function": {"name": n, "description": TOOLS[n][0], "parameters":
+             {"type": "object", "properties": TOOLS[n][1], "required": TOOLS[n][2]}}} for n in names]
+
+
+def in_words(names) -> str:
+    """For models without built-in tool support."""
+    lines = []
+    for n in names:
+        about, props, need = TOOLS[n]
+        args = ", ".join(f"{k}{'' if k in need else ' (optional)'}: {v['description']}" for k, v in props.items())
+        lines.append(f"- {n}: {about} Arguments: {args}")
+    return ("To use a tool, end your message with exactly one block like this, then stop and wait for the result:\n\n"
+            '```tool\n{"tool": "read_file", "path": "notes.txt"}\n```\n\nThe block holds one JSON object.\n\nTools:\n'
+            + "\n".join(lines))
+
+
+_OPEN = re.compile(r"```(?:tool|tool_call|json)?\s*\n?\s*(?=\{)|<tool_call>\s*(?=\{)")
+_XML = re.compile(r"(?:<tool_call>\s*)?<function=([\w-]+)>(.*?)</function>(?:\s*</tool_call>)?", re.S)
+
+
+def find_call(text: str, names):
+    """Look for a tool call written into the text. Returns (text before it, name, args) or None."""
+    for m in _OPEN.finditer(text):
+        try:
+            obj, _ = json.JSONDecoder(strict=False).raw_decode(text, m.end())
+        except ValueError:
+            continue
+        name = obj.get("tool") or obj.get("name")
+        if name not in names:
+            continue
+        args = obj.get("arguments") or obj.get("args") or obj.get("parameters")
+        if not isinstance(args, dict):
+            args = {k: v for k, v in obj.items() if k not in ("tool", "name")}
+        return text[:m.start()].rstrip(), name, args
+    if (m := _XML.search(text)) and m[1] in names:
+        args = {k: v for k, v in re.findall(r"<parameter=([\w-]+)>\n?(.*?)\n?</parameter>", m[2], re.S)}
+        return text[:m.start()].rstrip(), m[1], args
+    return None
+
+
+def check(name, args) -> dict:
+    if name not in TOOLS:
+        raise ToolError(f'There is no tool called "{name}".')
+    if "_broken" in args:
+        raise ToolError("The arguments were not valid JSON.")
+    _, props, need = TOOLS[name]
+    clean = {}
+    for k, spec in props.items():
+        v = args.get(k)
+        if v is None:
+            if k in need:
+                raise ToolError(f'"{name}" needs "{k}".')
+            continue
+        if spec["type"] == "integer":
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ToolError(f'"{k}" must be a number.') from None
+        elif not isinstance(v, str):
+            v = json.dumps(v, ensure_ascii=False, indent=2)
+        clean[k] = v
+    for k in ("command", "task", "path", "pattern", "note"):
+        if k in need and not clean[k].strip():
+            raise ToolError(f'"{k}" must not be empty.')
+    return clean
+
+
+def label(name, a) -> str:
+    verb = {"list_files": "List", "read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
+    if name in verb:
+        return f"{verb[name]} {a.get('path', '')}"
+    if name == "search":
+        return f"Search for “{a.get('pattern', '')}” in {a.get('path') or 'the folder'}"
+    if name == "run_command":
+        return f"Run: {a.get('command', '')}"
+    if name == "remember":
+        return f"Remember: {a.get('note', '')}"
+    if name == "forget":
+        return f"Forget note {a.get('number', '')}"
+    if name == "use_screen":
+        return f"Use the screen: {a.get('task', '')}"
+    return name
+
+
+class Files:
+    def __init__(self, folder, locked=()):
+        self.root = Path(folder).expanduser().resolve()
+        self.locked_roots = list(locked)
+
+    def locked(self, f: Path) -> bool:
+        return any(f == r or f.is_relative_to(r) for r in self.locked_roots)
+
+    def runs_itself(self, p) -> bool:
+        return bool(STARTUP.search(str(self.path(p))))
+
+    def free(self, p) -> Path:
+        """The path, unless the owner has protected it."""
+        f = self.path(p)
+        if self.locked(f):
+            raise ToolError(f"{p} is protected by the owner: you may not read or change it. "
+                            "Do not look for another way in. Say so if the task needs it.")
+        return f
+
+    def path(self, p) -> Path:
+        return (self.root / Path(p).expanduser()).resolve()
+
+    def outside(self, p) -> bool:
+        return not self.path(p or ".").is_relative_to(self.root)
+
+    def _text(self, p) -> str:
+        f = self.free(p)
+        if f.is_dir():
+            raise ToolError(f"{p} is a folder.")
+        if not f.is_file():
+            raise ToolError(f"There is no file {p}.")
+        if f.stat().st_size > 5_000_000:
+            raise ToolError(f"{p} is too large to read whole. Use run_command with head, tail or grep.")
+        data = f.read_bytes()
+        if b"\0" in data[:8000]:
+            raise ToolError(f"{p} is not a text file.")
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ToolError(f"{p} is not in UTF-8.") from None
+
+    def list_files(self, path):
+        d = self.free(path)
+        if not d.is_dir():
+            raise ToolError(f"There is no folder {path}.")
+        rows = sorted(d.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
+        out = [e.name + "/" if e.is_dir() else e.name for e in rows[:300]]
+        return "\n".join(out + ([f"… and {len(rows) - 300} more"] if len(rows) > 300 else [])) or "(empty)"
+
+    def read_file(self, path, start=1):
+        lines, start, out, size = self._text(path).splitlines(), max(1, start), [], 0
+        for n, line in enumerate(lines[start - 1:], start):
+            size += len(line) + 6
+            if size > 14000 or len(out) >= 400:
+                out.append(f"… {len(lines) - n + 1} more lines. Read on with start={n}.")
+                break
+            out.append(f"{n}\t{line}")
+        return "\n".join(out) or "(empty)"
+
+    def search(self, pattern, path="."):
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            raise ToolError(f"Not a valid pattern: {e}") from None
+        base, hits, looked = self.free(path), [], 0
+        if not base.exists():
+            raise ToolError(f"There is no {path}.")
+        walk = [(base.parent, [], [base.name])] if base.is_file() else os.walk(base)
+        for folder, dirs, files in walk:
+            dirs[:] = sorted(d for d in dirs if d not in SKIP and not self.locked((Path(folder) / d).resolve()))
+            for name in sorted(files):
+                f = Path(folder) / name
+                looked += 1
+                if self.locked_roots and self.locked(f.resolve()):
+                    continue
+                try:
+                    if looked > 20000 or f.stat().st_size > 1_000_000 or not f.is_file():
+                        continue
+                    data = f.read_bytes()
+                except OSError:
+                    continue
+                if b"\0" in data[:2000]:
+                    continue
+                for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+                    if rx.search(line[:2000]):
+                        shown = f.relative_to(self.root) if f.is_relative_to(self.root) else f
+                        hits.append(f"{shown}:{n}: {line.strip()[:200]}")
+                        if len(hits) >= 100:
+                            return "\n".join(hits) + "\n… more matches; narrow the search."
+        return "\n".join(hits) or "No matches."
+
+    def plan(self, name, a) -> tuple:
+        """Work out a change without making it: (path, new text, diff)."""
+        f = self.free(a["path"])
+        old = self._text(a["path"]) if f.exists() else None
+        if name == "edit_file":
+            if old is None:
+                raise ToolError(f"There is no file {a['path']}.")
+            n = old.count(a["old_text"]) if a["old_text"] else 0
+            if n != 1:
+                raise ToolError(f"old_text occurs {n} times in {a['path']}; it must occur exactly once. "
+                                "Read the file again and copy the text exactly, with more lines around it if needed.")
+            new = old.replace(a["old_text"], a["new_text"], 1)
+        else:
+            new = a["content"]
+        diff = list(difflib.unified_diff((old or "").splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+        return f, new, "\n".join(diff[:400]) + ("\n…" if len(diff) > 400 else "")
+
+    @staticmethod
+    def apply(f: Path, new: str):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="") as h:
+            h.write(new)

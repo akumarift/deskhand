@@ -1,0 +1,554 @@
+"""The part that runs next to the models. Windows connect to it through a private socket file,
+directly on this machine or through SSH. It never opens a network port."""
+import base64
+import fcntl
+import io
+import json
+import os
+import queue
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from PIL import Image
+
+from . import __version__
+from . import shell
+from .agent import Agent, Hooks
+from .chat import ChatAgent
+from .desktop import join_session, on_wayland, open_desktop
+from .library import Library, find_gguf
+from .memory import Memory
+from .model import Cancelled, Client, ModelError
+from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, Settings, data_dir, write_private
+
+
+def socket_path() -> Path:
+    return data_dir() / "engine.sock"
+
+
+def jpeg64(img, side, quality):
+    img = img.copy()
+    img.thumbnail((side, side), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=quality)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+class Chats:
+    def __init__(self):
+        self.dir = data_dir() / "chats"
+        self.dir.mkdir(exist_ok=True, mode=0o700)
+        self.all = {}
+        for f in self.dir.glob("*.json"):
+            try:
+                c = json.loads(f.read_text("utf-8"))
+                for it in c["items"]:
+                    if it.get("status") in ("waiting", "running"):
+                        it["status"] = "skipped"
+                self.all[c["id"]] = c
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+
+    def new(self, folder, model, screen_model):
+        c = {"id": uuid.uuid4().hex[:12], "title": "New chat", "folder": folder, "model": model,
+             "screen_model": screen_model, "changed": time.time(), "items": []}
+        self.all[c["id"]] = c
+        return c
+
+    def save(self, c):
+        c["changed"] = time.time()
+        # Screenshots stay in memory: nothing on the screen is written to disk.
+        items = [{k: v for k, v in it.items() if k != "image"} for it in c["items"]]
+        write_private(self.dir / f"{c['id']}.json", json.dumps({**c, "items": items}, ensure_ascii=False))
+
+    def delete(self, id_):
+        if self.all.pop(id_, None):
+            (self.dir / f"{id_}.json").unlink(missing_ok=True)
+
+    def list(self):
+        return [{k: c[k] for k in ("id", "title", "folder", "model", "screen_model", "changed")}
+                for c in sorted(self.all.values(), key=lambda c: -c["changed"]) if c["items"]]
+
+
+class Viewer:
+    """One connected window."""
+
+    def __init__(self, conn):
+        self.conn, self.out = conn, queue.Queue()
+        self.local = self.watch = self.frame_out = False
+        self.rect, self.acked = None, 0
+        self.gone = False
+        threading.Thread(target=self._write, daemon=True).start()
+
+    def send(self, msg):
+        self.out.put(msg)
+
+    def _write(self):
+        try:
+            while (msg := self.out.get()) is not None:
+                self.conn.sendall(json.dumps(msg, ensure_ascii=False).encode() + b"\n")
+        except OSError:
+            pass
+
+
+class Job(Hooks):
+    """Connects one running agent to its chat and to every window."""
+
+    def __init__(self, engine, chat):
+        self.e, self.chat, self.agent, self.on_screen = engine, chat, None, False
+        self.cards, self.last_stream = {}, 0.0
+
+    def add(self, item):
+        self.chat["items"].append(item)
+        i = len(self.chat["items"]) - 1
+        self.change(i)
+        return i
+
+    def change(self, i):
+        self.e.tell({"ev": "item", "chat": self.chat["id"], "i": i, "item": self.chat["items"][i]})
+        self.e.chats.save(self.chat)
+
+    def stream(self, text, thought):
+        now = time.monotonic()
+        if text or thought:
+            if now - self.last_stream < 0.08:
+                return
+        self.last_stream = now
+        self.e.tell({"ev": "stream", "chat": self.chat["id"], "text": text, "thought": thought[-1500:]})
+
+    def partial(self, thought):
+        self.stream("", thought)
+
+    def screen(self, on):
+        self.on_screen, self.cards = on, {}
+
+    def state(self, name, detail=""):
+        final = name in ("done", "failed", "stopped")
+        if final:
+            if self.on_screen and name == "done":
+                self.add({"t": "text", "text": detail, "model": self.agent.client.model.label})
+            elif detail:
+                self.add({"t": "note", "text": detail, "bad": name == "failed"})
+            self.on_screen = False
+            self.stream("", "")
+        elif name == "asking":
+            self.add({"t": "text", "text": detail, "model": ""})
+        self.e.set_state("idle" if final else name, detail, self)
+
+    def step(self, s):
+        if s.action.name == "done":
+            return
+        pts = [[x / s.screen[0], y / s.screen[1]] for x, y in s.action.points()]
+        item = {"t": "step", "n": s.number, "label": s.action.label(), "thought": s.action.thought,
+                "status": s.status, "result": s.result, "points": pts, "image": jpeg64(s.image, 1280, 80)}
+        if s.number in self.cards:
+            i = self.cards[s.number]
+            self.chat["items"][i] = item
+            self.change(i)
+        else:
+            self.cards[s.number] = self.add(item)
+
+    def point(self, points):
+        d = self.e.desktop
+        self.e.tell_and_wait({"ev": "point", "points": [list(p) for p in points],
+                              "size": list(d.size) if d else [1, 1], "origin": [d.left, d.top] if d else [0, 0]})
+        if not points and any(v.local for v in self.e.viewers):
+            time.sleep(0.06)                     # let the screen repaint without the marker
+
+    def panel_rect(self):
+        return next((tuple(v.rect) for v in self.e.viewers if v.local and v.rect), None)
+
+    def dodge(self):
+        self.e.tell_and_wait({"ev": "dodge"})
+
+    def seen(self, image):
+        if on_wayland():
+            self.e.frame(image)
+
+    def notes(self):
+        return "\n".join(f"- {t}" for t in self.e.memory.texts())
+
+    def gate(self):
+        """With no window connected nobody could stop it, so wait for one."""
+        while not self.e.viewers and not self.agent._interrupted():
+            time.sleep(0.2)
+
+
+class Engine:
+    def __init__(self):
+        self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
+        self.cfg.folder = self.cfg.folder or str(Path.home())
+        self.lib, self.lock = Library(self.cfg), threading.RLock()
+        self.viewers, self.job, self.desktop = [], None, None
+        self.now = {"ev": "state", "name": "idle", "detail": "", "chat": "", "screen": False}
+        self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
+        self.quiet_since = time.monotonic()
+
+    # ---- talking to windows -----------------------------------------------------------
+    def tell(self, msg):
+        for v in list(self.viewers):
+            v.send(msg)
+
+    def tell_and_wait(self, msg, limit=1.5):
+        """For things a window on this very screen must finish before we go on."""
+        self.ticket += 1
+        n = self.ticket
+        self.tell({**msg, "ack": n})
+        end = time.monotonic() + limit
+        while any(v.local and v.acked < n for v in list(self.viewers)) and time.monotonic() < end:
+            time.sleep(0.005)
+
+    def set_state(self, name, detail, job):
+        with self.lock:
+            if name == "idle":
+                self.job = None
+                self.quiet_since = time.monotonic()
+            self.now = {"ev": "state", "name": name, "detail": detail, "chat": job.chat["id"], "screen": job.on_screen}
+        self.tell(self.now)
+        if name == "idle":
+            self.tell({"ev": "chats", "chats": self.chats.list()})
+
+    def screen(self):
+        if self.desktop is None:
+            self.desktop = open_desktop()
+        return self.desktop
+
+    def frame(self, img, viewers=None):
+        ready = [v for v in viewers or list(self.viewers) if v.watch and not v.frame_out]
+        if not ready:
+            return
+        msg = {"ev": "frame", "size": list(img.size), "jpeg": jpeg64(img, 1280, 65)}
+        for v in ready:
+            v.frame_out = True
+            v.send(msg)
+
+    def _film(self):
+        """Live picture: only while somebody watches, and only when something changed."""
+        while True:
+            time.sleep(0.4)
+            if on_wayland() or not any(v.watch for v in list(self.viewers)):
+                self.last_frame = None
+                continue
+            try:
+                img = self.screen().capture()
+            except Exception as e:
+                self.desktop = None if not self.job else self.desktop
+                self.tell({"ev": "noscreen", "text": str(e)})
+                time.sleep(4)
+                continue
+            tiny = img.resize((320, 180)).tobytes()
+            if tiny != self.last_frame and any(v.watch and not v.frame_out for v in self.viewers):
+                self.last_frame = tiny
+                self.frame(img)
+
+    # ---- requests ---------------------------------------------------------------------
+    def op_hello(self, v, local=False, **_):
+        v.local = bool(local)
+        return {"version": __version__, "host": socket.gethostname(), "settings": self._settings(),
+                "chats": self.chats.list(), "state": self.now, "busy": self.job is not None}
+
+    def _settings(self):
+        c = self.cfg
+        return {"mode": c.mode, "commands": c.commands, "image_side": c.image_side, "max_steps": c.max_steps,
+                "model": c.model, "screen_model": c.screen_model, "folder": c.folder,
+                "servers": [s["url"] for s in c.servers], "protected": c.protected, "fenced": shell.fenced()}
+
+    def op_settings(self, v, change, **_):
+        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps") if k in change}
+        if "protected" in change:
+            if self.job:
+                raise ModelError("Change the protected places when no chat is working.")
+            ok["protected"] = [str(p).strip() for p in change["protected"] if str(p).strip()][:200]
+        if ok.get("mode", ASK_ALL) not in (ASK_ALL, ASK_COMMANDS, ASK_NEVER):
+            raise ValueError("Unknown mode")
+        self.cfg.update(ok)
+        self.cfg.save()
+        self.tell({"ev": "settings", "settings": self._settings()})
+
+    def op_memory(self, v, **_):
+        return {"notes": self.memory.texts()}
+
+    def op_set_memory(self, v, notes, **_):
+        self.memory.replace(notes if isinstance(notes, list) else [])
+        return {"notes": self.memory.texts()}
+
+    def op_models(self, v, **_):
+        return {"models": self.lib.refresh()}
+
+    def op_model_options(self, v, id, options, **_):
+        self.tell({"ev": "models", "models": self.lib.set_options(id, options)})
+
+    def op_find_gguf(self, v, **_):
+        return {"files": find_gguf()}
+
+    def op_add(self, v, how, **a):
+        with self.lock:
+            if self.adding:
+                raise ModelError("Another model is still being added.")
+            self.adding = True
+        self.cancel_add.clear()
+
+        def progress(text, share):
+            self.tell({"ev": "adding", "text": text, "share": share})
+
+        def work():
+            bad = False
+            try:
+                if how == "name":
+                    text = self.lib.download(a["name"], progress, self.cancel_add.is_set)
+                elif how == "file":
+                    text = self.lib.import_gguf(a["path"], a.get("eyes", ""), a.get("name", ""), progress,
+                                                self.cancel_add.is_set)
+                else:
+                    text = self.lib.add_server(a["url"], a.get("key", ""))
+            except Cancelled:
+                text, bad = "Cancelled.", True
+            except Exception as e:
+                text, bad = str(e) or type(e).__name__, True
+            finally:
+                self.adding = False
+            self.tell({"ev": "added", "text": text, "bad": bad})
+            if not bad:
+                self.tell({"ev": "models", "models": self.lib.refresh()})
+        threading.Thread(target=work, daemon=True).start()
+
+    def op_cancel_add(self, v, **_):
+        self.cancel_add.set()
+
+    def op_forget_server(self, v, url, **_):
+        self.cfg.servers = [s for s in self.cfg.servers if s["url"] != url]
+        self.cfg.save()
+        self.tell({"ev": "settings", "settings": self._settings()})
+        self.tell({"ev": "models", "models": self.lib.refresh()})
+
+    def _chat(self, id):
+        if id not in self.chats.all:
+            raise KeyError("That chat no longer exists.")
+        return self.chats.all[id]
+
+    def op_new_chat(self, v, **_):
+        return {"chat": self.chats.new(self.cfg.folder, self.cfg.model, self.cfg.screen_model)}
+
+    def op_open_chat(self, v, id, **_):
+        return {"chat": self._chat(id)}
+
+    def op_delete_chat(self, v, id, **_):
+        if self.job and self.job.chat["id"] == id:
+            raise ModelError("Stop this chat before deleting it.")
+        self.chats.delete(id)
+        self.tell({"ev": "chats", "chats": self.chats.list()})
+
+    def op_set_chat(self, v, id, change, **_):
+        c = self._chat(id)
+        if "folder" in change:
+            f = Path(change["folder"]).expanduser()
+            if not f.is_dir():
+                raise ModelError(f"There is no folder {f} on this machine.")
+            c["folder"] = self.cfg.folder = str(f.resolve())
+        for k in ("model", "screen_model"):
+            if k in change:
+                c[k] = change[k]
+                setattr(self.cfg, k, change[k])
+        self.cfg.save()
+        if c["items"]:
+            self.chats.save(c)
+        self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
+
+    def op_send(self, v, id, text, kind="chat", **_):
+        c, text = self._chat(id), text.strip()
+        if not text:
+            return
+        with self.lock:
+            if self.job:
+                if self.job.chat is not c:
+                    raise ModelError("Another chat is still working. Stop it or wait for it to finish.")
+                return self._steer(text)
+            model = self.lib.get(c["model"])
+            screen_model = self.lib.get(c["screen_model"]) if c["screen_model"] else model
+            job = Job(self, c)
+            if kind == "screen":
+                if screen_model.vision is False:
+                    raise ModelError(f"{screen_model.label} cannot see pictures, so it cannot use the screen. "
+                                     "Choose a screen model that can.")
+                job.agent = Agent(text, Client(screen_model), self.screen(), self.cfg, job)
+                job.on_screen = True
+            else:
+                job.agent = ChatAgent(c["items"], c["folder"], Client(model), Client(screen_model), self.screen,
+                                      self.cfg, job, memory=self.memory)
+            self.job = job
+        if c["title"] == "New chat":
+            c["title"] = " ".join(text.split())[:60]
+        job.add({"t": "user", "text": text, "kind": kind})
+        self.tell({"ev": "chats", "chats": self.chats.list()})
+        self.set_state("starting", "", job)
+        job.agent.start()
+
+    def _steer(self, text):
+        """A message while it works: an answer, a correction, or something to pick up next."""
+        name, a = self.now["name"], self.job.agent
+        if name == "waiting":
+            self.job.add({"t": "user", "text": text})
+            a.answer("skip", text)
+        elif name in ("paused", "asking"):
+            if self.job.on_screen:
+                self.job.add({"t": "user", "text": text})
+            a.answer("resume", text)
+        else:
+            if self.job.on_screen:
+                self.job.add({"t": "user", "text": text})
+            a.say(text)
+
+    def op_answer(self, v, kind, **_):
+        if self.job and ((kind in ("allow", "skip") and self.now["name"] == "waiting")
+                         or (kind == "resume" and self.now["name"] in ("paused", "asking"))):
+            self.job.agent.answer(kind)
+
+    def op_pause(self, v, **_):
+        if self.job:
+            self.job.agent.pause()
+
+    def op_stop(self, v=None, **_):
+        if self.job:
+            self.job.agent.stop()
+
+    def op_watch(self, v, on, **_):
+        v.watch, v.frame_out, self.last_frame = bool(on), False, None
+
+    def op_frame_ok(self, v, **_):
+        v.frame_out = False
+
+    def op_rect(self, v, rect, **_):
+        v.rect = rect
+
+    def op_ack(self, v, n, **_):
+        v.acked = max(v.acked, n)
+
+    def op_quit(self, v, **_):
+        self.op_stop()
+        threading.Timer(0.3, os._exit, (0,)).start()
+
+    # ---- connections -------------------------------------------------------------------
+    def serve_one(self, conn):
+        v = Viewer(conn)
+        try:
+            with conn.makefile("r", encoding="utf-8") as lines:
+                for line in lines:
+                    req = json.loads(line)
+                    op, rid = req.pop("op"), req.pop("re", None)
+                    # Slow ones get their own thread so Stop is always heard.
+                    if op in ("models", "find_gguf", "model_options", "forget_server", "send"):
+                        threading.Thread(target=self._do, args=(v, op, rid, req), daemon=True).start()
+                    else:
+                        self._do(v, op, rid, req)
+        except (OSError, ValueError, KeyError):
+            pass
+        finally:
+            if v in self.viewers:
+                self.viewers.remove(v)
+            self.quiet_since = time.monotonic()
+            v.send(None)
+            conn.close()
+
+    def _do(self, v, op, rid, req):
+        fn = getattr(self, "op_" + op, None) if re.fullmatch(r"[a-z_]+", op) else None
+        try:
+            if fn is None:
+                raise ValueError(f"Unknown request {op}. Update Deskhand on both machines.")
+            out = {"re": rid, **(fn(v, **req) or {})}
+        except Exception as e:
+            out = {"re": rid, "error": (e.args[0] if isinstance(e, KeyError) and e.args else str(e)) or type(e).__name__}
+        if rid is not None:
+            v.send(out)
+        if op == "hello" and "error" not in out:
+            self.viewers.append(v)               # from here on it gets the news too
+
+    def _hotkey(self):
+        """Ctrl+Shift+F12 on this machine's own keyboard stops everything."""
+        if on_wayland() or not os.environ.get("DISPLAY"):
+            return
+        try:
+            from pynput.keyboard import GlobalHotKeys
+            k = GlobalHotKeys({"<ctrl>+<shift>+<f12>": self.op_stop})
+            k.daemon = True
+            k.start()
+        except Exception:
+            pass
+
+    def serve(self):
+        path = socket_path()
+        lock = open(os.open(data_dir() / "engine.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return                               # another engine is already running
+        path.unlink(missing_ok=True)
+        old = os.umask(0o177)
+        srv = socket.socket(socket.AF_UNIX)
+        srv.bind(str(path))
+        os.umask(old)
+        srv.listen(8)
+        srv.settimeout(5)
+        self._hotkey()
+        threading.Thread(target=self._film, daemon=True).start()
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except TimeoutError:
+                idle = time.monotonic() - self.quiet_since > 600
+                if idle and not (self.viewers or self.job or self.adding):
+                    return
+                continue
+            conn.setblocking(True)
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+
+
+def dial(start=True) -> socket.socket:
+    """Connect to the engine on this machine, starting it if needed."""
+    def attempt():
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.connect(str(socket_path()))
+            return s
+        except OSError:
+            s.close()
+            return None
+    if s := attempt():
+        return s
+    if start:
+        log = open(os.open(data_dir() / "engine.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)}
+        subprocess.Popen([sys.executable, "-m", "deskhand", "engine"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True, env=env, cwd=Path.home())
+        for _ in range(100):
+            time.sleep(0.1)
+            if s := attempt():
+                return s
+    raise OSError("The Deskhand engine did not start. See ~/.local/share/deskhand/engine.log")
+
+
+def run_engine():
+    join_session()
+    Engine().serve()
+
+
+def bridge():
+    """Runs at the far end of an SSH connection: passes lines between it and the engine."""
+    s = dial()
+    sys.stdout.write(json.dumps({"ev": "bridge", "version": __version__}) + "\n")
+    sys.stdout.flush()
+
+    def down():
+        while data := s.recv(65536):
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        os._exit(0)
+    threading.Thread(target=down, daemon=True).start()
+    while data := sys.stdin.buffer.raw.read(65536):
+        s.sendall(data)
+    os._exit(0)

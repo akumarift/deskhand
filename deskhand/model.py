@@ -1,0 +1,234 @@
+"""Talks to one local model: through Ollama, or anything with an OpenAI-style API."""
+import base64
+import json
+import queue
+import re
+import threading
+from dataclasses import dataclass, field
+
+import requests
+
+
+class ModelError(RuntimeError):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def session(key=""):
+    s = requests.Session()
+    s.trust_env = False          # never send chats or screenshots through a system proxy
+    if key:
+        s.headers["Authorization"] = f"Bearer {key}"
+    return s
+
+
+@dataclass
+class Model:
+    id: str
+    name: str                    # what the server calls it
+    url: str
+    kind: str                    # "ollama" | "openai"
+    key: str = ""
+    label: str = ""
+    size: int = 0
+    cloud: bool = False          # runs on somebody else's computer
+    vision: bool | None = None   # None = the server does not say
+    tools: bool | None = None
+    thinks: bool | None = None
+    context: int = 16384
+    coords: str = "auto"
+    think: bool = False
+    hidden: bool = False         # the owner took it out of the menus
+
+
+@dataclass
+class Reply:
+    text: str = ""
+    thought: str = ""
+    calls: list = field(default_factory=list)    # [(id, name, args)]
+
+
+def split_thought(text: str) -> tuple:
+    """Pull <think>…</think> out of the text; some builds leave it in."""
+    m = re.match(r"\s*(?:<think>)?(.*?)</think>\s*", text, re.S)
+    if m:
+        return m[1].strip(), text[m.end():]
+    m = re.match(r"\s*<think>(.*)", text, re.S)
+    return (m[1].strip(), "") if m else ("", text)
+
+
+class Client:
+    def __init__(self, model: Model):
+        self.model = model
+        self.use_schema = True
+        self.send_think = model.thinks is not False
+        self.native_tools = model.tools is not False
+
+    def ask(self, system, prompt, jpeg, schema, cancelled, on_text) -> str:
+        """One question with one picture, answered in the given JSON shape."""
+        r = self.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt, "image": jpeg}],
+                      cancelled, lambda text, thought: on_text(text), schema=schema,
+                      limit=6000 if self.model.think else 1024)
+        return r.text or r.thought
+
+    def chat(self, messages, cancelled, on_text, schema=None, tools=None, limit=None, enough=None) -> Reply:
+        """Stream one answer. `cancelled()` is polled so Stop works even mid-answer;
+        `enough(text)` can end the answer early."""
+        out: queue.Queue = queue.Queue()
+        gone = threading.Event()
+
+        def work():
+            try:
+                for piece in self._stream(messages, schema, tools, limit, gone):
+                    out.put(piece)
+                out.put(("end", None))
+            except Exception as e:  # handed to the waiting thread below
+                out.put(("error", e))
+
+        threading.Thread(target=work, daemon=True).start()
+        raw, thought, calls = "", "", []
+        try:
+            while True:
+                if cancelled():
+                    raise Cancelled
+                try:
+                    kind, val = out.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if kind == "text":
+                    raw += val
+                elif kind == "thought":
+                    thought += val
+                elif kind == "call":
+                    calls.append(val)
+                elif kind == "error":
+                    if isinstance(val, ModelError):
+                        raise val
+                    raise ModelError(f"Lost contact with the model server at {self.model.url}. ({type(val).__name__})")
+                inner, text = split_thought(raw)
+                if kind == "end" or (enough and enough(text)):
+                    return Reply(text, thought or inner, calls)
+                on_text(text, thought or inner)
+        finally:
+            gone.set()
+
+    # ---- wire formats -------------------------------------------------------------
+    def _body(self, messages, schema, tools, limit):
+        m, ollama, wire = self.model, self.model.kind == "ollama", []
+        for msg in messages:
+            w = {"role": msg["role"], "content": msg["content"]}
+            if msg.get("image"):
+                b64 = base64.b64encode(msg["image"]).decode()
+                if ollama:
+                    w["images"] = [b64]
+                else:
+                    w["content"] = [{"type": "text", "text": msg["content"]},
+                                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64}}]
+            if msg.get("calls"):
+                w["tool_calls"] = [{"id": i, "type": "function", "function":
+                                    {"name": n, "arguments": a if ollama else json.dumps(a, ensure_ascii=False)}}
+                                   for i, n, a in msg["calls"]]
+            if msg["role"] == "tool":
+                w["tool_name" if ollama else "tool_call_id"] = msg["name"] if ollama else msg["call_id"]
+            wire.append(w)
+        body = {"model": m.name, "stream": True, "messages": wire}
+        if tools and self.native_tools:
+            body["tools"] = tools
+        if ollama:
+            body["options"] = {"num_ctx": m.context, "num_predict": limit or max(1024, m.context // 2)}
+            if schema:
+                body["options"]["temperature"] = 0.1
+            if schema and self.use_schema:
+                body["format"] = schema
+            if self.send_think:
+                body["think"] = m.think
+            return m.url + "/api/chat", body
+        if limit:
+            body["max_tokens"] = limit
+        if schema:
+            body["temperature"] = 0.1
+            if self.use_schema:
+                body["response_format"] = {"type": "json_schema",
+                                           "json_schema": {"name": "step", "strict": True, "schema": schema}}
+        return m.url + "/v1/chat/completions", body
+
+    def _stream(self, messages, schema, tools, limit, gone):
+        while True:
+            url, body = self._body(messages, schema, tools, limit)
+            r = session(self.model.key).post(url, json=body, stream=True, timeout=(5, 1800))
+            if r.status_code == 200:
+                break
+            detail = r.text[:400]
+            if any(m.get("image") for m in messages) and re.search(r"image|mmproj|multimodal|vision", detail, re.I):
+                raise CannotSee(f"{self.model.label or self.model.name} cannot see pictures, so it cannot use the "
+                                "screen. Choose a screen model that can, or set \"Can see pictures\" to No for this "
+                                "one under Models.")
+            # Older servers and some models refuse these extras: drop one and try again.
+            if r.status_code in (400, 404, 422, 500, 501):
+                if self.send_think and "think" in detail and self.model.kind == "ollama":
+                    self.send_think = False
+                    continue
+                if "tools" in body and re.search(r"tool|jinja|template", detail, re.I):
+                    self.native_tools = False
+                    raise ToolsRefused
+                if schema and self.use_schema:
+                    self.use_schema = False
+                    continue
+            raise ModelError(f"The model server answered with error {r.status_code}: {_message(detail)}")
+        r.encoding = "utf-8"
+        parts = {}                                  # OpenAI sends tool calls in fragments
+        with r:
+            for line in r.iter_lines(chunk_size=1, decode_unicode=True):   # each word as it comes
+                if gone.is_set():
+                    return
+                if not line or "[DONE]" == line[5:].strip():
+                    continue
+                if self.model.kind == "openai":
+                    if not line.startswith("data:"):
+                        continue
+                    line = line[5:]
+                d = json.loads(line)
+                if d.get("error"):
+                    raise ModelError(_message(json.dumps(d)))
+                if self.model.kind == "ollama":
+                    msg = d.get("message") or {}
+                    for i, c in enumerate(msg.get("tool_calls") or []):
+                        f = c.get("function") or {}
+                        yield "call", (c.get("id") or f"call_{i}", f.get("name", ""), f.get("arguments") or {})
+                else:
+                    msg = ((d.get("choices") or [{}])[0]).get("delta") or {}
+                    for c in msg.get("tool_calls") or []:
+                        p = parts.setdefault(c.get("index", 0), {"id": "", "name": "", "args": ""})
+                        f = c.get("function") or {}
+                        p["id"] = c.get("id") or p["id"]
+                        p["name"] += f.get("name") or ""
+                        p["args"] += f.get("arguments") or ""
+                if t := msg.get("thinking") or msg.get("reasoning_content") or msg.get("reasoning"):
+                    yield "thought", t
+                if msg.get("content"):
+                    yield "text", msg["content"]
+        for i, p in sorted(parts.items()):
+            try:
+                args = json.loads(p["args"] or "{}", strict=False)
+            except ValueError:
+                args = {"_broken": p["args"][:500]}
+            yield "call", (p["id"] or f"call_{i}", p["name"], args)
+
+
+class CannotSee(ModelError):
+    """The server refused the picture: this model has no eyes."""
+
+
+class ToolsRefused(ModelError):
+    """This model cannot take tool descriptions; describe them in words instead."""
+
+
+def _message(detail: str) -> str:
+    try:
+        e = json.loads(detail)["error"]
+        return str(e.get("message", e) if isinstance(e, dict) else e)[:300]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return detail[:300]

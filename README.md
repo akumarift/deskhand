@@ -1,0 +1,101 @@
+# Deskhand
+
+Chat with your own local models and let them work on the computer they run on: read and edit files, run commands, and use the mouse and keyboard while you watch.
+
+- **Linux** runs on the machine with the models. It holds the chats and does the work.
+- **Windows** is the window: it connects to those machines over SSH. Linux can do this too.
+
+## Install
+
+**Linux, on the machine with the models**
+
+Download and unpack the zip from the [latest release](https://github.com/akumarift/deskhand/releases/latest), then in its folder:
+
+    sh install.sh
+
+Then open Deskhand from your programs, or run `~/.local/bin/deskhand` in a terminal on that machine's own desktop. Over SSH there is no screen for the window: use the window on your own PC instead. Needs Python 3.10 or newer (`sudo apt install python3-venv` if it asks).
+On Debian and Ubuntu the window may also need `sudo apt install libxcb-cursor0`.
+
+**Windows**
+
+Download `Deskhand-<version>.zip` from the [latest release](https://github.com/akumarift/deskhand/releases/latest). Unpack the zip to a folder you keep and double-click `start-windows.bat`. The first start sets everything up and puts a shortcut on your desktop. Needs Python 3.10 or newer from python.org.
+
+Choose "Add a machine" and enter the address and user name you use for SSH. If Deskhand is not on that machine yet, the window offers to install it there. The machine needs an SSH server (`sudo apt install openssh-server`).
+
+## Models
+
+Ollama, LM Studio and llama.cpp are found by themselves when they run on their usual port (11434, 1234, 8080) without a key. A server on another port, or one that wants an API key, is added under "From a server". Pick a model in the menu under the message box; you can switch in the middle of a chat. "Add a model" offers three ways:
+
+- **Download:** paste a name, a Hugging Face link or a whole `ollama run ...` line.
+- **From a file:** a GGUF file on that machine, plus its vision file (`mmproj`) if it has one. Needs Ollama.
+- **From a server:** any address with an OpenAI-style API, such as vLLM or a llama.cpp server with a key. Fill in the key if it wants one.
+
+Only models that can see pictures can use the screen. The second menu lets a different model do the screen work, so a text-only model can still chat and hand over screen jobs.
+
+If clicks land in the wrong place, open Models and change "Click positions". The same place lets you rename a model, say whether it can see pictures, and hide one from the menus (for example an image generator that a server lists as a model).
+
+## Staying in control
+
+| Setting | Files in the working folder | Commands | Clicks and typing |
+|---|---|---|---|
+| Ask before every change | asks | asks | asks |
+| Ask before commands | goes ahead | asks | goes ahead |
+| Never ask | goes ahead | goes ahead | goes ahead |
+
+- With "Ask before commands", a model using the screen could still open a terminal and type a command there. Keep the first setting if that matters.
+- Outside the working folder, reading and writing ask in the first two settings.
+- **Stop** ends the work at once. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland).
+- Moving the mouse on that machine pauses work that is running without asking.
+- When no window is connected, work waits after the current step.
+- A model runs with your user's rights. There is no undo, so keep important folders in git or backed up.
+
+## Protected files
+
+Settings has a list of protected files and folders. It starts with the usual places for keys and passwords (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.password-store`, the keyring); add your own, one per line. Deskhand's own settings, which hold model keys, are always protected.
+
+- The file tools refuse to read, list, search or change anything in a protected place, also through a link.
+- Commands: where bubblewrap works, a command runs in a box in which the protected places are empty. Where it does not (Ubuntu 24.04 blocks it by default), a command that names a protected place is refused. That stops mistakes, not a determined model.
+- A model that uses the mouse and keyboard is told to leave these places alone. Nothing can enforce that for clicks, so watch the screen and use Stop.
+- For files that must be safe whatever happens, keep a backup the machine cannot reach.
+
+## Notes: what the models learn
+
+Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. They read these notes at the start of every chat, which is how Deskhand gets better at working for you. The model itself is not changed.
+
+- A note is kept only after you allowed it (except in "Never ask").
+- Settings shows all notes. Change or delete any of them, or write your own.
+- Notes stay on the machine with the models.
+
+## Updates
+
+The window looks for a new release when it starts and once a day, and shows an "Update" button when there is one. An update is installed only if it is signed with the project's release key. After the window has updated, each machine you connect to is offered the same version.
+
+## Sharing Deskhand
+
+Anyone can install Deskhand; it then works with their own computer and their own models. There are no accounts and no central server, so nobody who has the app can reach your machine. Only people with an SSH login on your machine can connect to it. See [SECURITY.md](SECURITY.md).
+
+## Privacy
+
+The engine opens no network port; other machines get in only through SSH. Chats are stored in `~/.local/share/deskhand`. Screenshots are kept in memory and never written to disk. If a chosen model runs on someone else's servers, the window says so.
+
+## Wayland
+
+Most current Linux desktops use Wayland, which blocks programs from using the mouse and keyboard. Run this once on the machine itself, then restart it:
+
+    deskhand allow-wayland
+
+It lets programs started by your user act as a mouse and keyboard. Typing also needs the `wl-clipboard` package and replaces what is in the clipboard. The first screenshot may ask for permission. This part is new and not tested on a real Wayland desktop yet; an X11 session is the safe choice.
+
+## Known problem
+
+If you switch the keyboard layout on the model machine while Deskhand is running, the model's typing can come out with wrong characters. Run `deskhand quit` there and connect again. (`tests/test_desktop.py` fails for this reason on two of its four layouts.)
+
+## Tests
+
+    pip install pytest && python -m pytest tests
+
+The engine tests use port 11434, so stop Ollama first.
+
+## Licence
+
+GPL-3.0. See [LICENSE](LICENSE). Deskhand comes with no warranty.
