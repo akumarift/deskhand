@@ -15,7 +15,7 @@ from . import __version__, link, update
 HERE_OS = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
-from .widgets import (CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip,
+from .widgets import (fit_window, night_palette, CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip,
                       label,
                       picture64)
 
@@ -67,6 +67,7 @@ class Owner:
 
     def password(self, text):
         def ask():
+            fit_window(self.w)                    # the question opens over the window: that must be on a screen
             pw, ok = QInputDialog.getText(self.w, "Sign in", text, QLineEdit.Password)
             return pw if ok else None
         return self.w.post.wait(ask)
@@ -121,7 +122,7 @@ class Main(QWidget):
         self.chats.setContextMenuPolicy(Qt.CustomContextMenu)
         self.chats.customContextMenuRequested.connect(self._chat_menu)
         self.chats.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.new = button("New chat", "", self.new_chat)
+        self.new = button("+  New chat", "new", self.new_chat)
         side = QFrame(objectName="side")
         side.setFixedWidth(236)
         row = QHBoxLayout()
@@ -130,6 +131,12 @@ class Main(QWidget):
         s = QVBoxLayout(side)
         s.setContentsMargins(12, 14, 12, 14)
         s.setSpacing(10)
+        brand, dot = QHBoxLayout(), QFrame(objectName="dot")
+        brand.setSpacing(9)
+        brand.addWidget(dot, 0, Qt.AlignVCenter)
+        brand.addWidget(label("DESKHAND", "brand", False), 1)
+        s.addLayout(brand)
+        s.addSpacing(6)
         s.addWidget(label("Machine", "muted"))
         s.addLayout(row)
         s.addWidget(self.new)
@@ -570,8 +577,8 @@ class Main(QWidget):
         self.fill.setVisible(share >= 0.05)
         self.fill.setValue(round(share * 100))
         warn = cut or share > 0.85
-        self.fill.setStyleSheet("QProgressBar { background: #D3DCD8; border: none; border-radius: 2px; } "
-                                f"QProgressBar::chunk {{ background: {'#FF5A36' if warn else '#566B66'}; border-radius: 2px; }}")
+        self.fill.setStyleSheet("QProgressBar { background: #2D3238; border: none; border-radius: 2px; } "
+                                f"QProgressBar::chunk {{ background: {'#FF5A36' if warn else '#E3A45C'}; border-radius: 2px; }}")
         self.fill.setToolTip(f"The model's memory for this chat is {round(share * 100)}% full."
                              + (" The oldest messages are now left out, so it no longer knows them. Start a new chat "
                                 "for a new subject." if cut else
@@ -1037,6 +1044,13 @@ class Main(QWidget):
             self.activateWindow()
         self._tick()
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if not getattr(self, "_placed", False):      # once, and again a moment later: Windows may still move it
+            self._placed = True
+            for ms in (0, 700):
+                QTimer.singleShot(ms, lambda: None if self.isMinimized() or self.aside else fit_window(self))
+
     def changeEvent(self, e):
         super().changeEvent(e)
         # Minimised while a model is on another machine's screen: keep an eye on it through the small panel.
@@ -1183,6 +1197,7 @@ def main():
     app.setWindowIcon(app_icon())
     QGuiApplication.setDesktopFileName("deskhand")          # so the dock shows the running window under its own icon
     app.setStyle("Fusion")
+    app.setPalette(night_palette())              # for the parts no style sheet reaches: links, message boxes
     app.setStyleSheet(STYLE + arrows())
     win = Main()
     win.show()

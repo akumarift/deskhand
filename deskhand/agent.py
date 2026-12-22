@@ -239,7 +239,7 @@ class Agent(Control):
         return img
 
     def _prompt(self, unchanged, picture=True):
-        lines = [f"Owner's task:\n{self.task}\n"]
+        lines = [f"Today is {time.strftime('%A %d %B %Y')}.\nOwner's task:\n{self.task}\n"]
         if self.past:
             lines.append("What happened so far, oldest first:")
             recent = len(self.past) - 20
@@ -257,6 +257,10 @@ class Agent(Control):
                 lines.append(f'\nThe window "{self._closed}" has closed. If your last action was meant to confirm or '
                              "close it, that worked.")
             lines.append(f'\nWindow in front: "{v["title"]}"' if v["title"] else "\nNo program window is in front.")
+            if v.get("elsewhere"):
+                lines.append("The owner is using a window on another screen, which has the keyboard at the moment. "
+                             "That screen is not yours. Before keys are sent, the window in front here is given the "
+                             "keyboard; prefer listed controls and fill, which need no keyboard.")
             if v["items"]:
                 lines.append('Its controls (number, kind, "name", = "content", [state]):\n' + render(v["items"]))
             elif v["title"]:
@@ -509,6 +513,7 @@ class Agent(Control):
         if action.name == "done" and (i or turn.last is None or turn.last > 1):
             turn.over = True                             # done counts only alone, once the result of the rest was seen
             return
+        self._repeating(action)
         if i == 0:
             self._again(action, turn.unchanged)
         else:                                            # between the actions of one answer: a short breath only
@@ -537,7 +542,10 @@ class Agent(Control):
             # what should show at once gets longer to show it; a shortcut that shows nothing (save, copy) is not waited for
             turn.begin = 2.0 if action.name in ("type", "fill", "click", "double_click", "window", "run_command") else 0.8
         turn.command = turn.command or action.name == "run_command"
+        self._shifted = False
         done = self._perform(step, first=i == 0)
+        if self._shifted:
+            turn.over = True                             # the list changed under its feet: look again first
         if done and action.name in ("right_click", "scroll", "drag"):
             self._picture = True                         # menus that pop up are often missing from the list
         turn.acted = turn.acted or (done and action.name not in ("look", "wait"))
@@ -549,6 +557,18 @@ class Agent(Control):
             return self.controls.front_title()
         except Exception:
             return None
+
+    def _repeating(self, a):
+        """The same scroll or key over and over (a page that is already at its top): on a lively page the screen
+        never looks unchanged, so this is counted, not seen."""
+        key = (a.name, a.args.get("direction", ""), a.args.get("keys", "")) if a.name == "scroll" or (
+            a.name == "key" and a.args.get("keys", "").lower() in ("home", "end", "page_up", "page_down", "ctrl+home", "ctrl+end")) else None
+        self._run_of = (key, self._run_of[1] + 1) if key and key == getattr(self, "_run_of", (None, 0))[0] else (key, 1)
+        if key and self._run_of[1] >= 4:
+            what = f"scrolled {a.args['direction']}" if a.name == "scroll" else f"pressed {a.args['keys']}"
+            self.past.append(_Past(f"You have now {what} {self._run_of[1]} times in a row. If the page is already at its "
+                                   "end, more of it does nothing. Stop, and answer from what you can see, or do something else."))
+            self._picture = True
 
     def _again(self, a, unchanged):
         """The same thing done again after it changed nothing: after two tries, say so and ask for another way."""
@@ -627,7 +647,7 @@ class Agent(Control):
                 if differs(since, now):
                     begun, end = True, time.monotonic() + min(self.cfg.settle, most or self.cfg.settle)
                 elif time.monotonic() >= start:
-                    return                              # nothing happened at all
+                    return False                        # nothing happened at all
                 else:
                     continue
             if last is not None and not differs(last, now):
@@ -770,21 +790,29 @@ class Agent(Control):
             start = self.desktop.position()
             if not start or abs(start[0] - x) + abs(start[1] - y) < 8:
                 return
-            for i in range(1, 6):
-                self.desktop.move(round(start[0] + (x - start[0]) * i / 5), round(start[1] + (y - start[1]) * i / 5))
-                time.sleep(0.03)
+            for i in range(1, 9):
+                self.desktop.move(round(start[0] + (x - start[0]) * i / 8), round(start[1] + (y - start[1]) * i / 8))
+                time.sleep(0.025)
         except Exception:
             pass
 
     def _keyboard(self, a):
         """Where would these keys go? Returns (why they are not sent, whether they go into a terminal)."""
-        try:
-            self.controls.refocus()                # away from Deskhand's own windows and from ones not offered
-            k = self.controls.keyboard()
-        except Exception:
-            k = None
-        if not k:
+        if not hasattr(self.controls, "keyboard"):
             return "", False                       # this desktop cannot tell: as before
+        k = None
+        for _ in range(2):                         # it can tell, but did not answer: once more, then nothing is typed
+            try:
+                self.controls.refocus()            # away from Deskhand's own windows and from ones not offered
+                k = self.controls.keyboard()
+            except Exception:
+                k = None
+            if k:
+                break
+            time.sleep(0.3)
+        if not k:
+            return ("Deskhand could not find out which window has the keyboard, so nothing was typed. "
+                    "Click into the program and try again."), False
         if k.get("own"):
             return "No program window has the keyboard, so nothing was typed. Click into the program first.", False
         if not k.get("terminal"):
@@ -795,6 +823,34 @@ class Agent(Control):
         if a.name == "type" and (why := shell.refusal(a.args["text"], self.cfg.locked(), typed=True)):
             return why.replace("Not run: this command", "Not typed: this text"), False                      # the same refusal a command naming a protected place gets
         return "", True
+
+    def _type(self, text):
+        """Type, and where the list shows which field has the keyboard, make sure the text arrived there.
+        A program that has only just opened can take seconds to accept its first keys (its input method is still
+        starting): the model saw an empty field, typed again or pressed OK too early."""
+        field = next((i for i in (self.view or {}).get("items", ()) if i["kind"] == "field" and "focused" in i["flags"]), None)
+        plain = (field is not None and "\n" not in text and "\t" not in text and bool(text.strip())
+                 and "hidden" not in field["flags"])                     # a password field never shows what it holds
+        if plain and field.get("soft") and not field.get("value"):
+            # an empty field of a program that is worked through its controls anyway: put the text in directly
+            if self.controls.do(field["id"], "set", text).get("ok"):
+                return
+        self.desktop.type(text, self._interrupted)
+        if not plain or not self.controls:
+            return
+        want, end = " ".join(text.split())[:24], time.monotonic() + min(6.0, self.cfg.settle * 4)
+        shape = [(i["kind"], i["name"]) for i in self.view["items"]]
+        while time.monotonic() < end:
+            now = self._list() or {}
+            # reading the list again numbers it again: if it is not the same list, the numbers the model still
+            # holds for its next actions are no longer good
+            self._shifted = [(i["kind"], i["name"]) for i in now.get("items", ())] != shape
+            same = [i for i in now.get("items", ()) if i["kind"] == "field" and i["name"] == field["name"]]
+            if not same or any(want in " ".join(i.get("value", "").split()) for i in same):
+                return                                 # it arrived, or the field is gone (the text did something)
+            if all(i.get("value", "") == field.get("value", "") for i in same) is False:
+                return                                 # the field changed in some other way: it is being typed into
+            self._sleep(0.25)
 
     def _owner_moved_mouse(self):
         now = self.desktop.position()
@@ -844,7 +900,7 @@ class Agent(Control):
         elif a.name == "scroll":
             d.scroll(g["x"], g["y"], g["direction"], g["amount"])
         elif a.name == "type":
-            d.type(g["text"], self._interrupted)
+            self._type(g["text"])
         elif a.name == "key":
             d.press(g["keys"])
         elif a.name == "wait":
@@ -853,7 +909,7 @@ class Agent(Control):
             self.hooks.state("acting", a.label())
             before = self._titles()
             if self.remote_shell:                  # on the computer whose screen this is; it checks its own protected places
-                out = shell.refusal(g["command"], self.cfg.locked(), typed=True) or self.desktop.run(g["command"])
+                out = shell.refusal(g["command"], self.cfg.locked(), typed=True) or self.desktop.run(g["command"], self._stop_flag.is_set)
             else:
                 out = shell.run(g["command"], self._stop_flag.is_set, locked=self.cfg.locked())
             return out + self._opened(before, g["command"])

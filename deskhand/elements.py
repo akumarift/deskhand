@@ -24,6 +24,8 @@ def render(items, limit=160) -> str:
         line = f'{it["id"]} {it["kind"]}'
         if it.get("name"):
             line += f' "{it["name"]}"'
+        elif it.get("hint"):
+            line += f' ({it["hint"]})'
         if it.get("value"):
             line += f' = "{it["value"][:200]}"'
         flags = [f for f in it.get("flags", ()) if f != "focused" or it["kind"] == "field"]

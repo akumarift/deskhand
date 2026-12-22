@@ -96,6 +96,11 @@ def _walk(n, origin, out, seen, end, depth=0, inside="", at=(0, 0)):
                     name = " ".join((n.get_description() or "").split())
                 except Exception:
                     pass
+            if not name and kind == "field":         # the grey words an empty field shows ("Replace")
+                try:
+                    name = " ".join(((n.get_attributes() or {}).get("placeholder-text") or "").split())
+                except Exception:
+                    pass
             box, soft = None, False
             try:
                 e = n.get_extents(Atspi.CoordType.SCREEN)
@@ -122,6 +127,10 @@ def _walk(n, origin, out, seen, end, depth=0, inside="", at=(0, 0)):
                 flags.append("open")
             if not st.contains(S.SENSITIVE):       # GTK 4 sets only this one
                 flags.append("disabled")
+            if kind == "field" and st.contains(S.MULTI_LINE):
+                flags.append("many lines")           # a document or a note, not a one-line box
+            if role == getattr(R, "PASSWORD_TEXT", None):
+                flags.append("hidden")               # what is typed there is never read back
             # a label that only repeats the button it sits in tells nothing new
             dull = (kind == "text" and not name) or (name == inside and kind in ("text", "toggle", "button", "item"))
             empty = not name and not value and kind not in ("field", "button", "toggle", "checkbox", "dropdown", "slider")
@@ -179,6 +188,12 @@ def listing(req):
             if act:
                 title = title or (w.get_name() or "")
             _walk(w, _origin(w, xwins), out, seen, end)
+    for i, it in enumerate(out):                 # a field without a name: say what it sits next to
+        if it["kind"] == "field" and not it["name"]:
+            near = next((o["name"] for o in out[i + 1:i + 3] + out[max(0, i - 2):i][::-1]
+                         if o["name"] and o["kind"] not in ("field", "text")), "")
+            if near:
+                it["hint"] = f'next to "{near}"'
     kept.clear()
     items = []
     for i, it in enumerate(out, 1):

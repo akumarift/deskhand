@@ -37,6 +37,7 @@ class Screen:
     def move(self, x, y): self.mouse = (x, y)
     def type(self, t, i): self.did.append(("type", t))
     def press(self, k): parse_keys(k); self.did.append(("key", k))
+    def scroll(self, x, y, d, n): self.did.append(("scroll", d, n))
 
 
 class Model:
@@ -75,7 +76,7 @@ class Owner(Hooks):
 
 def run(model, owner=None, mode=ASK_NEVER, screen=None, before=None, **cfg):
     owner, screen = owner or Owner(), screen or Screen()
-    a = owner.agent = Agent("do it", model, screen, Settings(mode=mode, settle=0, **cfg), owner)
+    a = owner.agent = Agent("do it", model, screen, Settings(mode=mode, **{"settle": 0, **cfg}), owner)
     a.start()
     if before: before(a, screen)
     a.join(15)
@@ -139,6 +140,7 @@ def test_nothing_happens_without_yes():
     assert s.did == [] and "refused" in m.prompts[1]
 
 
+@linux
 def test_command_asks_in_middle_mode():
     a, o, s = run(Model(js("click", x=5, y=5), js("run_command", command="echo hi"), js("done", text="ok")), mode=ASK_COMMANDS)
     assert [x for x in o.states if x[0] == "waiting"] == [("waiting", "Run: echo hi")]
@@ -202,6 +204,7 @@ def test_find_call_forms():
     assert find_call('```tool\n{"tool":"write_file","path":"a","content":"```x```', TOOLS) is None
 
 
+@linux
 def test_files(tmp_path):
     from deskhand.tools import Files, ToolError
     f = Files(tmp_path); (tmp_path / "a").write_text("x\nx\n"); (tmp_path / "out").symlink_to("/etc")
@@ -393,6 +396,7 @@ def test_memory(tmp_path, monkeypatch):
     assert Memory().listed() == [{"id": 1, "kind": "machine", "text": "from an older version", "used": 0, "stale": True}]
 
 
+@linux
 def test_files_that_run_by_themselves(tmp_path):
     from deskhand.tools import Files
     f = Files(tmp_path)
@@ -655,6 +659,12 @@ def test_a_panel_that_ended_up_off_every_screen_comes_back(monkeypatch):
     assert widgets.keep_visible(p) and main.r.contains(p.g) and p.g.x() == 3440 - 340
     p = P(100, 100, 340, 200)
     assert not widgets.keep_visible(p) and p.g.x() == 100
+
+    class W(P):                                      # the main window as Windows restored it: 300% too large, below every monitor
+        def resize(self, w, h): self.g.setSize(__import__("PySide6.QtCore").QtCore.QSize(w, h))
+        def windowHandle(self): return None
+    w = W(406, 4289, 3860, 2619)
+    assert widgets.fit_window(w) and main.r.contains(w.g) and not widgets.fit_window(w)
 
 
 def test_windows_typing_is_sent_as_characters():
@@ -971,7 +981,7 @@ def test_commands_run_on_the_other_computer_only_once_its_owner_allowed_them():
 
     class Pc(ListedScreen):
         os, shell, browser = "Windows", "PowerShell", r"C:\Users\k\AppData\Roaming\deskhand\browser"
-        def run(self, command): self.did.append(("run", command)); self.listed.title = "Calculator"; return "Exit code 0.\n(no output)"
+        def run(self, command, stopped=None): self.did.append(("run", command)); self.listed.title = "Calculator"; return "Exit code 0.\n(no output)"
     c = Listed(controls4().items, "Notes")
     m = Model(many({"action": "run_command", "command": "Start-Process calc"}, {"action": "click", "id": 1}),
               many({"action": "done", "text": "ok"}))
@@ -1006,7 +1016,7 @@ def test_show_me_glides_the_pointer_to_the_control():
     click = lambda: Model(many({"action": "click", "id": 1}), many({"action": "done", "text": "ok"}))
     a, o, s = run(click(), screen=Moves(controls4()))
     moves = [d for d in s.did if d[0] == "move"]
-    assert len(moves) == 5 and moves[-1][1:] == (120, 110) and s.did[-1][0] == "click"
+    assert len(moves) == 8 and moves[-1][1:] == (120, 110) and s.did[-1][0] == "click"
     a, o, s = run(click(), screen=Moves(controls4()), show=False)
     assert [d[0] for d in s.did] == ["click"]
 
@@ -1043,3 +1053,61 @@ def test_a_unique_name_wins_over_a_wrong_number():
     m = Model(many({"action": "click", "target": names[1], "id": 1}), many({"action": "done", "text": "ok"}))
     a, o, s = run(m, screen=ListedScreen(c))
     assert a.steps[0].action.args["id"] == c.items[1]["id"] and names[1] in a.steps[0].action.args["target"]
+
+
+def test_what_the_windows_test_of_0_10_2_found():
+    from deskhand import guard
+    from deskhand.hands import command_refusal
+    blank = [{"id": 1, "kind": "button", "name": "", "value": "", "flags": [], "box": [0, 0, 9, 9]},
+             {"id": 2, "kind": "button", "name": "\ue70b", "value": "", "flags": [], "box": [20, 0, 9, 9]},
+             {"id": 3, "kind": "field", "name": "", "value": "", "flags": ["focused"], "box": [40, 0, 9, 9]},
+             {"id": 4, "kind": "button", "name": "Chart settings", "value": "", "flags": [], "box": [60, 0, 9, 9]}]
+    view = {"title": "Binance", "items": blank, "others": []}
+    no = lambda name, **a: bool(guard.refuse(name, a, view))
+    assert no("click", id=1, target="Buy") and no("click", id=1, target="") and no("click", id=2, target="the arrow")   # no name, or an icon
+    assert no("click", id=4, target="Buy") and not no("click", id=4, target="Chart settings")     # what it says it presses counts too
+    assert no("type", text="5") and no("key", keys="enter") and no("fill", id=3, text="5")        # a field without a name is not a search field
+    assert guard.trading("Bitpanda") and guard.trading("Revolut") and guard.trading("Trading 212") and guard.trading("Gemini Exchange")
+    assert not guard.trading("Gemini - Google Chrome") and not guard.trading("Notepad")
+    k = dict(places=[r"C:\Users\k\AppData\Roaming\Microsoft\Protect"], home=r"C:\Users\k", own=r"C:\Users\k\AppData\Local\Deskhand\browser")
+    for bad in ("Start-Process https://www.binance.com", "explorer https://example.com", "start www.example.com",
+                "Start-Process microsoft-edge:https://example.com", r"Start-Process C:\dh-test\chart.html",
+                r'Get-ChildItem "$env:APPDATA\Microsoft\Protect"'):
+        assert command_refusal(bad, **k), bad
+    for fine in ("Invoke-WebRequest https://example.com/file.zip -OutFile f.zip", "git clone https://github.com/a/b",
+                 r'''Start-Process chrome '--user-data-dir="C:\Users\k\AppData\Local\Deskhand\browser"','https://example.com' ''',
+                 "Start-Process notepad notes.txt", "Start-Process ms-settings:display"):
+        assert not command_refusal(fine, **k), fine
+
+
+def test_keys_are_not_sent_when_nobody_knows_where_they_would_go():
+    class Mute(Listed):
+        def keyboard(self): return None
+    m = Model(many({"action": "type", "text": "hello"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(Mute(controls4().items)))
+    assert s.did == [] and "could not find out which window has the keyboard" in m.prompts[1]
+
+
+def test_scrolling_on_and_on_is_noticed_even_on_a_page_that_never_stands_still():
+    m = Model(*[js("scroll", x=500, y=500, direction="up", amount=5)] * 5, js("done", text="answered from what I saw"))
+    a, o, s = run(m)                                   # the fake screen changes with every look, like a page with a video
+    assert "scrolled up 4 times in a row" in m.prompts[4] and "in a row" not in m.prompts[3]
+    assert m.prompts[0].startswith("Today is ") and time.strftime("%A") in m.prompts[0]
+
+
+def test_typing_waits_until_the_text_has_arrived():
+    class Slow(Listed):
+        """A program that has only just opened: the keys reach its field three looks later."""
+        def __init__(self, items): super().__init__(items); self.looks, self.typed = 0, None
+        def look(self):
+            v = super().look()
+            if self.typed is not None:
+                self.looks += 1
+                if self.looks >= 3: v["items"][2]["value"] = "old" + self.typed
+            return v
+    class Kb(ListedScreen):
+        def type(self, t, i): super().type(t, i); self.listed.typed = t
+    c = Slow(controls4().items)
+    m = Model(many({"action": "type", "text": "Apollo"}, {"action": "click", "id": 1}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=Kb(c), settle=0.5)
+    assert c.looks >= 3 and [d[0] for d in s.did if d[0] != "move"][:2] == ["type", "click"]     # the click came after the text

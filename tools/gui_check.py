@@ -10,7 +10,7 @@ from deskhand import ui, __version__
 from deskhand.widgets import STYLE, arrows, app_icon
 
 OUT, WORK = sys.argv[1], sys.argv[2]
-app = QApplication(sys.argv); app.setStyle("Fusion"); app.setStyleSheet(STYLE + arrows()); app.setWindowIcon(app_icon())
+app = QApplication(sys.argv); app.setStyle("Fusion"); app.setPalette(__import__("deskhand.widgets", fromlist=["x"]).night_palette()); app.setStyleSheet(STYLE + arrows()); app.setWindowIcon(app_icon())
 win = ui.Main(); win.show()
 results = []
 
@@ -207,6 +207,8 @@ def t_stop():
 def t_cleanup():
     ids = [win.chats.item(i).data(Qt.UserRole) for i in range(win.chats.count())]
     mine = [i for i in ids if i in created]
+    for i in mine: win.ask("stop", id=i)                 # a test chat left waiting for an Allow must not sit in the owner's app
+    time.sleep(1.0)
     for i in mine: win.ask("delete_chat", id=i)
     done = []; win.ask("set_chat", lambda r: done.append(1), id=win.chat["id"], change={"folder": os.path.expanduser("~")}); wait(lambda: done, 10)
     return f"removed {len(mine)} test chats"

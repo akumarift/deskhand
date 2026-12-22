@@ -56,7 +56,11 @@ def protected_here() -> list:
 def browser_folder():
     """Deskhand's own browser profile on this computer: never the owner's."""
     from .settings import data_dir
-    return data_dir().parent / "browser-for-deskhand"       # beside Deskhand's own folder, which is protected
+    import os
+    if sys.platform == "win32":                         # Local, not Roaming: a browser profile is big and must not roam
+        from pathlib import Path
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "Deskhand" / "browser"
+    return data_dir().parent / "browser-for-deskhand"   # beside Deskhand's own folder, which is protected
 
 
 def command_refusal(command, places=None, home=None, own=None) -> str:
@@ -74,7 +78,11 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
     for p in (protected_here() if places is None else places):
         names = {flat(p)}
         if flat(p).startswith(flat(home).rstrip("/") + "/"):
-            names.add(flat(p)[len(flat(home).rstrip("/")) + 1:])       # also ~\.ssh, $HOME\.ssh, "cd; type .ssh\…"
+            rest = flat(p)[len(flat(home).rstrip("/")) + 1:]           # also ~\.ssh, $HOME\.ssh, "cd; type .ssh\…"
+            names.add(rest)
+            for root in ("appdata/roaming/", "appdata/local/", ".config/", ".local/share/", "library/application support/"):
+                if rest.startswith(root) and rest.count("/") >= root.count("/") + 1:
+                    names.add(rest[len(root):])                        # "$env:APPDATA\Microsoft\Protect"
         if any(n and n in text for n in names):
             return (f"Not run: this command names {p}, which is protected on this computer. You may not read or "
                     "change it. Do not look for another way in. Say so if the task needs it.")
@@ -84,6 +92,14 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
             return ("Not run: a browser may only be started in Deskhand's own profile, never the owner's. Start it "
                     f'with the profile folder {folder} (Chrome, Edge, Brave: the argument --user-data-dir="{folder}"; '
                     "Firefox: -profile and that folder).")
+    # An address or a web page handed to "start" opens the owner's default browser, with their logins.
+    opens = re.search(r"start-process|\bstart\b|\bsaps\b|explorer|invoke-item|\bii\b|rundll32|process\]::start|shellexecute|"
+                      r"xdg-open|\bopen\b|gio open", text)
+    page = re.search(r"https?://|\bwww\.|\.html?\b|\.url\b|\.mht", text)
+    if "microsoft-edge:" in text or (opens and page and flat(own or browser_folder()) not in text):
+        folder = str(own or browser_folder())
+        return ("Not run: this would open a web page in the owner's own browser. Open pages only in a browser started "
+                f'with Deskhand\'s own profile folder (--user-data-dir="{folder}").')
     return ""
 
 
@@ -170,15 +186,42 @@ class Hands:
             return why
         if sys.platform != "win32":
             from . import shell
-            return shell.run(command, lambda: False, limit=limit, locked=[p for p in protected_here() if p.exists()])
+            self._halted = False
+            return shell.run(command, lambda: getattr(self, "_halted", False), limit=limit, locked=[p for p in protected_here() if p.exists()])
+        # PowerShell 5 writes in the console's code page unless told otherwise: é and £ arrived broken
+        utf8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;"
+        p = self._proc = subprocess.Popen(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", utf8 + command],
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self._halted = False
         try:
-            p = subprocess.run(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=limit,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            out, _ = p.communicate(timeout=limit)
+            note = "Stopped by the user." if self._halted else f"Exit code {p.returncode}."
         except subprocess.TimeoutExpired:
-            return f"Stopped after {limit:g} seconds."
-        text = (p.stdout + p.stderr).decode("utf-8", "replace").strip()[-12000:]
-        return f"Exit code {p.returncode}.\n{text or '(no output)'}"
+            self.halt()
+            out, _ = p.communicate()
+            note = f"Stopped after {limit:g} seconds."
+        finally:
+            self._proc = None
+        text = (out or b"").decode("utf-8", "replace").strip()[-12000:]
+        return f"{note}\n{text or '(no output)'}"
+
+    def halt(self):
+        """Stop was pressed: end the command that is running here, with everything it started."""
+        import subprocess
+        self._halted = True                             # the bash way (shell.run) watches this
+        p = getattr(self, "_proc", None)
+        if p is None or p.poll() is not None:
+            return False
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                p.kill()
+        except Exception:
+            p.kill()
+        return True
 
     def capture(self, side=0, quality=88):
         from PIL import Image
@@ -294,10 +337,12 @@ class Hands:
 
     def do(self, name, args):
         """One request from the engine. Only these names exist; anything else is refused."""
-        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type", "controls", "run"):
+        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type", "controls", "run", "halt"):
             raise DesktopError(f"Unknown request {name}.")
         if name == "run":
             return self.run(str(args.get("command", "")))
+        if name == "halt":
+            return self.halt()
         if name == "controls":
             return self.controls(**args)
         if self.x and name in ("move", "click", "drag", "scroll", "press", "type"):

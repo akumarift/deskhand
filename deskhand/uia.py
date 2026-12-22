@@ -36,7 +36,9 @@ class Uia:
         except Exception:
             self._auto = False
         while True:
-            fn, box = self._q.get()
+            fn, box, late = self._q.get()
+            if late.is_set():                        # the asker gave up waiting: a click must not happen minutes later
+                continue
             try:
                 box.append(fn() if self._auto else None)
             except Exception as e:
@@ -44,12 +46,15 @@ class Uia:
             box.append(True)
 
     def _run(self, fn, limit=8.0):
-        box = []
-        self._q.put((fn, box))
+        box, late = [], threading.Event()
+        self._q.put((fn, box, late))
         end = time.monotonic() + limit
         while len(box) < 2 and time.monotonic() < end:
             time.sleep(0.01)
-        return box[0] if len(box) == 2 else None
+        if len(box) < 2:
+            late.set()                               # not started yet: it never will be (one already running cannot be recalled)
+            return None
+        return box[0]
 
     # ---- reading ---------------------------------------------------------------------
     def _tops(self):
@@ -64,12 +69,21 @@ class Uia:
                     continue
                 # A window on another monitor is the owner's business: never listed, switched to or typed into.
                 # When such a window has the keyboard it counts like one of our own: keys are held back.
-                out.append({"c": w, "title": title, "active": w.NativeWindowHandle == handle,
-                            "own": title.startswith("Deskhand") or "Deskhand" in (w.ClassName or "")
-                            or not self._on_screen(w)})
+                away = not self._on_screen(w)
+                out.append({"c": w, "title": title, "active": w.NativeWindowHandle == handle, "away": away,
+                            "own": self._ours(w) or away})
             except Exception:
                 continue
         return out
+
+    @staticmethod
+    def _ours(w):
+        """One of Deskhand's own windows: by its process, not its title (a folder window called Deskhand is not)."""
+        import os
+        try:
+            return w.ProcessId == os.getpid()
+        except Exception:
+            return False
 
     def _on_screen(self, w):
         """Is the middle of this window on the screen that is being worked on?"""
@@ -109,6 +123,8 @@ class Uia:
         except Exception:
             pass
         try:
+            if kind == "field" and getattr(c, "IsPassword", False):
+                flags.append("hidden")               # what is typed there is never read back
             if c.HasKeyboardFocus:
                 flags.append("focused")
             if not c.IsEnabled:
@@ -167,6 +183,7 @@ class Uia:
     def _look(self):
         tops = self._tops()
         self.own_front = any(t["active"] and t["own"] for t in tops)
+        elsewhere = any(t["active"] and t["away"] for t in tops)
         tops = [t for t in tops if not t["own"]]
         if tops and not any(t["active"] for t in tops):
             tops[0]["active"] = True                 # top-level windows come front to back
@@ -186,7 +203,7 @@ class Uia:
                 pass
         self._kept = {i: c for i, (c, _) in enumerate(out, 1)}
         return {"title": front["title"] if front else "", "items": [{"id": i, **it} for i, (_, it) in enumerate(out, 1)],
-                "others": [t["title"] for t in tops if not t["active"]]}
+                "others": [t["title"] for t in tops if not t["active"]], "elsewhere": elsewhere}
 
     def look(self):
         r = self._run(self._look)
@@ -259,7 +276,7 @@ class Uia:
             w = w.GetTopLevelControl() or w
             title, cls = w.Name or "", w.ClassName or ""
             return {"title": title, "terminal": bool(TERMINAL.search(cls) or TERMINAL_TITLE.search(title)),
-                    "own": title.startswith("Deskhand") or not self._on_screen(w)}
+                    "own": self._ours(w) or not self._on_screen(w)}
         r = self._run(get)
         return r if isinstance(r, dict) and "terminal" in r else None
 

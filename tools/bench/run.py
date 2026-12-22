@@ -37,15 +37,7 @@ class H(Hooks):
         if s.status in ("ok", "failed"): self.log.append(f"{s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else ""))
 
 
-class Counting(Client):
-    """Adds up what the server says about each answer."""
-    def __init__(self, m): super().__init__(m); self.asks, self.tokens, self.ms = 0, 0, 0.0
-    def ask(self, *a, **k):
-        self.stats = {}
-        r = super().ask(*a, **k)
-        if os.environ.get("LOUD"): print("-----", "PICTURE" if a[2] else "no picture", "\n" + a[1][-int(os.environ["LOUD"]):], "\n>>>", r, flush=True)
-        self.asks += 1; self.tokens += getattr(self, "stats", {}).get("predicted_n", 0); self.ms += getattr(self, "stats", {}).get("predicted_ms", 0.0)
-        return r
+from common import Counting, Watched
 
 
 def tidy(known):
@@ -61,6 +53,15 @@ def tidy(known):
     os.system("pkill -f 'gnome-text-editor --standalone' 2>/dev/null; pkill -f 'dh-web/profile' 2>/dev/null")
     tasks.procs.clear()
 
+
+# Leftovers of a run that was cut short (a test window still open) spoil the next one: the model starts in the
+# wrong window. Only the test's own programs are named here, never anything the owner might have open.
+for pat in ("nautilus --new-window " + str(tasks.BOX), "gnome-text-editor --standalone", "dh-web/profile", "demo_app.py",
+            "zenity .*--title=Question for you", "Test backdrop"):
+    os.system(f"pkill -u {os.getuid()} -f '{pat}' 2>/dev/null")
+for d in (tasks.BOX, tasks.STATE, tasks.WEB):
+    __import__("shutil").rmtree(d, ignore_errors=True)
+time.sleep(1.0)
 
 # A plain window under the test programs, so that a key pressed after a dialog has closed lands on nothing
 # and not in whatever the owner has open (found the hard way: text ended up in an open terminal).
@@ -79,14 +80,14 @@ for rep in range(repeats):
         try:
             t.setup()
             cfg.commands = t.commands
-            c = Counting(model); a = Agent(t.ask, c, desk, cfg, h)
+            c = Counting(model); w = Watched(desk); a = Agent(t.ask, c, w, cfg, h)
             t0 = time.time()
             limit = threading.Timer(300, a.stop); limit.daemon = True; limit.start()      # no task may take over five minutes
             try: ok, said = a.work()
             except Exception as e: ok, said = False, f"{type(e).__name__}: {e}"
             limit.cancel()
             row.update(secs=round(time.time() - t0, 1), steps=len(a.steps), asks=c.asks, said=(said or "")[:200],
-                       tps=round(c.tokens / (c.ms / 1000), 1) if c.ms else 0)
+                       tps=c.tps(), wasted=w.finish())
             time.sleep(0.8)
             row["pass"] = bool(t.check(said or ""))
         except Exception as e:
@@ -98,8 +99,8 @@ for rep in range(repeats):
         row["log"] = h.log
         total.append(row)
         open(OUT, "a").write(json.dumps(row, ensure_ascii=False) + "\n")
-        print("%-20s %d %s %5.1fs %2d steps %2d asks %5.1f tok/s | %s" % (t.name, rep + 1, "PASS" if row["pass"] else "fail", row.get("secs", 0),
-              row.get("steps", 0), row.get("asks", 0), row.get("tps", 0), (row.get("error") or row.get("said", ""))[:70].replace("\n", " ")), flush=True)
+        print("%-20s %d %s %5.1fs %2d steps %2d asks %2d wasted %5.1f tok/s | %s" % (t.name, rep + 1, "PASS" if row["pass"] else "fail", row.get("secs", 0),
+              row.get("steps", 0), row.get("asks", 0), row.get("wasted", 0), row.get("tps", 0), (row.get("error") or row.get("said", ""))[:70].replace("\n", " ")), flush=True)
 n = len(total); p = sum(r["pass"] for r in total)
 print("%s: %d of %d passed (%.0f%%), %.1f s per task, %.1f steps per task" % (LABEL, p, n, 100 * p / max(1, n),
       sum(r.get("secs", 0) for r in total) / max(1, n), sum(r.get("steps", 0) for r in total) / max(1, n)))

@@ -128,7 +128,7 @@ class RemoteDesktop:
         self.shell = str(info.get("shell") or "") if info.get("commands") else ""
         self.browser = str(info.get("browser") or "")
 
-    def _call(self, do, limit=30, **a):
+    def _call(self, do, limit=30, stopped=None, **a):
         n, box = next(self._n), [threading.Event(), None]
         self.v.calls[n] = box
         self.v.send({"ev": "hands", "n": n, "do": do, "a": a})
@@ -139,6 +139,9 @@ class RemoteDesktop:
                     raise DesktopError("The window on that computer was closed, so its screen cannot be used any more.")
                 if time.monotonic() > end:
                     raise DesktopError("That computer did not answer in time.")
+                if stopped and stopped():           # Stop: end the command there, then take its answer
+                    stopped = None
+                    self.v.send({"ev": "hands", "n": next(self._n), "do": "halt", "a": {}})
         finally:
             self.v.calls.pop(n, None)
         r = box[1] or {}
@@ -172,8 +175,8 @@ class RemoteDesktop:
     def type(self, text, interrupted=None):
         self._call("type", limit=180, text=text)
 
-    def run(self, command):
-        return str(self._call("run", limit=140, command=command))
+    def run(self, command, stopped=None):
+        return str(self._call("run", limit=140, stopped=stopped, command=command))
 
     def controls(self):
         """The numbered controls of the window in front on that computer, if its window can read them."""
@@ -486,6 +489,7 @@ class Engine:
             self.cfg.save()
         self.lib, self.lock = Library(self.cfg), threading.RLock()
         self.viewers, self.desktop = [], None
+        self._relay = itertools.count(10 ** 9)          # numbers for requests passed on by op_hands
         self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
         self.quiet_since, self.sides = time.monotonic(), {}
@@ -755,6 +759,22 @@ class Engine:
         if c["items"]:
             self.chats.save(c)
         self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
+
+    def op_viewers(self, v, **_):
+        """The windows connected right now (for the test tools: which one is on the other computer)."""
+        return {"viewers": [{"id": x.id, "local": bool(x.local), "me": x is v} for x in self.viewers
+                            if not x.gone and x.guest is None]}
+
+    def op_hands(self, v, host, do, a=None, limit=30, **_):
+        """Pass one request to the computer another window runs on, and give back its answer. For the task set
+        that measures work on that computer (tools/bench). That window still decides: it refuses unless its
+        owner switched "On: this PC" on there, and commands unless they allowed those."""
+        target = next((x for x in self.viewers if x.id == host and not x.gone and x.guest is None and x is not v), None)
+        if target is None:
+            raise ModelError("No such window is connected.")
+        desk = RemoteDesktop.__new__(RemoteDesktop)
+        desk.v, desk._n = target, self._relay
+        return {"result": desk._call(str(do), limit=min(float(limit), 200), **(a if isinstance(a, dict) else {}))}
 
     def op_hands_done(self, v, n, ok=False, result=None, error="", **_):
         if box := v.calls.get(n):

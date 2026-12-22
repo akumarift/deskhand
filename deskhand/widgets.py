@@ -10,7 +10,11 @@ from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEd
 
 from .settings import data_dir
 
-INK, PAPER, CARD, LINE, MUTED, MARK = "#12302B", "#EEF2F0", "#FFFFFF", "#D3DCD8", "#566B66", "#FF5A36"
+# The look: a workbench at night. Graphite surfaces, warm off-white ink, and one copper accent for whatever is
+# yours to press or is speaking for you. The orange MARK is kept for the two things that must not be missed:
+# a question waiting for you, and Stop.
+INK, PAPER, CARD, LINE, MUTED, MARK = "#ECE8E1", "#131518", "#1B1E22", "#2D3238", "#8E969E", "#FF5A36"
+SIDE, RAISED, COPPER, COPPER_UP, ON_COPPER, DEEP = "#0C0D0F", "#24282D", "#E3A45C", "#F1BA78", "#1B1206", "#0F1113"
 MONO = 'Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace'
 
 STYLE = f"""
@@ -18,86 +22,114 @@ QWidget {{ color: {INK}; font-size: 14px; }}
 #main, #feed, QDialog {{ background: {PAPER}; }}
 QScrollArea {{ border: none; background: {PAPER}; }}
 QLabel, QCheckBox {{ background: transparent; }}
-#title {{ font-size: 16px; font-weight: 700; }}
+QToolTip {{ background: {RAISED}; color: {INK}; border: 1px solid {LINE}; padding: 6px 8px; }}
+QMenu {{ background: {CARD}; border: 1px solid {LINE}; padding: 6px; }}
+QMenu::item {{ padding: 7px 22px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
+#title {{ font-size: 17px; font-weight: 700; }}
 #big {{ font-size: 24px; font-weight: 700; }}
 #muted {{ color: {MUTED}; font-size: 13px; }}
-#bad {{ color: #A8320F; }}
-#warn {{ background: #FFE9E2; border-radius: 8px; padding: 8px 12px; }}
-#card, #composer {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; }}
-#asking {{ background: {CARD}; border: 2px solid {MARK}; border-radius: 10px; }}
-#user {{ background: {INK}; border-radius: 10px; }}
-#user QLabel {{ color: white; font-size: 15px; }}
+#who {{ color: {COPPER}; font-family: {MONO}; font-size: 12px; }}
+#brand {{ color: {INK}; font-size: 13px; font-weight: 800; letter-spacing: 4px; }}
+#dot {{ background: {COPPER}; border-radius: 5px; min-width: 10px; max-width: 10px; min-height: 10px; max-height: 10px; }}
+#bad {{ color: #FF8A6B; }}
+#warn {{ background: #3A1C14; color: #FFD9CC; border: 1px solid #6B2C1B; border-radius: 10px; padding: 8px 12px; }}
+#card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
+#composer {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 16px; }}
+#asking {{ background: {CARD}; border: 2px solid {MARK}; border-radius: 12px; }}
+#user {{ background: {RAISED}; border: none; border-left: 3px solid {COPPER}; border-radius: 4px;
+         border-top-right-radius: 12px; border-bottom-right-radius: 12px; }}
+#user QLabel {{ color: {INK}; font-size: 15px; }}
 #act {{ font-weight: 600; }}
 #say {{ font-size: 15px; }}
-#code {{ background: #E2E9E6; border-radius: 8px; }}
+#code {{ background: {DEEP}; border: 1px solid {LINE}; border-radius: 10px; }}
 #code QLabel, #output {{ font-family: {MONO}; font-size: 12px; }}
-#output {{ background: {PAPER}; border-radius: 6px; padding: 8px; }}
+#output {{ background: {DEEP}; border-radius: 8px; padding: 8px; }}
 #mini {{ background: transparent; border: none; color: {MUTED}; padding: 2px 6px; font-size: 12px; }}
-#mini:hover {{ color: {INK}; text-decoration: underline; }}
-QPlainTextEdit {{ border: none; background: transparent; font-size: 15px; }}
-QComboBox, QLineEdit, QSpinBox {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 7px;
-           padding: 6px 10px; min-height: 20px; }}
-QComboBox:focus, QLineEdit:focus, QSpinBox:focus {{ border: 1px solid {INK}; }}
+#mini:hover {{ color: {COPPER}; }}
+QPlainTextEdit {{ border: none; background: transparent; font-size: 15px; selection-background-color: {COPPER};
+                  selection-color: {ON_COPPER}; }}
+QComboBox, QLineEdit, QSpinBox {{ background: {RAISED}; border: 1px solid {LINE}; border-radius: 9px;
+           padding: 6px 10px; min-height: 20px; selection-background-color: {COPPER}; selection-color: {ON_COPPER}; }}
+QComboBox:hover, QLineEdit:hover, QSpinBox:hover {{ border-color: #454C54; }}
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus {{ border: 1px solid {COPPER}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QCheckBox {{ spacing: 10px; padding: 4px 0; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border: 2px solid {MUTED}; border-radius: 4px; background: {CARD}; }}
-QCheckBox::indicator:checked {{ background: {INK}; border-color: {INK}; }}
-QCheckBox:focus::indicator {{ border-color: {MARK}; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 2px solid {MUTED}; border-radius: 5px; background: {RAISED}; }}
+QCheckBox::indicator:checked {{ background: {COPPER}; border-color: {COPPER}; }}
+QCheckBox:focus::indicator {{ border-color: {INK}; }}
 QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {CARD}; selection-background-color: {INK}; selection-color: white; }}
-QPushButton {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 7px; padding: 7px 14px; }}
-QPushButton:hover {{ border-color: {INK}; }}
-QPushButton:focus {{ border: 2px solid {INK}; padding: 6px 13px; }}
-QPushButton:checked {{ background: {INK}; color: white; }}
-QPushButton:disabled {{ color: #9AA9A5; }}
-#go, #allow {{ background: {INK}; color: white; border: none; font-weight: 600; padding: 8px 20px; }}
-#go:hover, #allow:hover {{ background: #1D4A42; }}
-#go:disabled {{ background: #A9B8B4; color: white; }}
-#go:focus, #allow:focus {{ border: 2px solid {MARK}; padding: 6px 18px; }}
-#side {{ background: {INK}; }}
-#side QLabel, #side QPushButton {{ color: white; }}
-#side #muted {{ color: #A9C4BD; }}
-#side QPushButton {{ background: #23463F; border: none; }}
-#side QPushButton:hover {{ background: #2F5A51; }}
-#side QPushButton:focus {{ border: 2px solid white; padding: 5px 12px; }}
-#side QComboBox {{ background: #23463F; color: white; border: 1px solid #3B5A54; }}
-#side QComboBox QAbstractItemView {{ background: #23463F; color: white; selection-background-color: white;
-           selection-color: {INK}; }}
+QComboBox QAbstractItemView {{ background: {CARD}; border: 1px solid {LINE}; outline: none;
+           selection-background-color: {COPPER}; selection-color: {ON_COPPER}; }}
+QPushButton {{ background: {RAISED}; border: 1px solid {LINE}; border-radius: 9px; padding: 7px 14px; }}
+QPushButton:hover {{ border-color: {COPPER}; color: {COPPER_UP}; }}
+QPushButton:focus {{ border: 2px solid {COPPER}; padding: 6px 13px; }}
+QPushButton:checked {{ background: {COPPER}; color: {ON_COPPER}; border-color: {COPPER}; }}
+QPushButton:disabled {{ color: #5B636B; border-color: #24282D; }}
+#go, #allow {{ background: {COPPER}; color: {ON_COPPER}; border: none; font-weight: 700; padding: 8px 20px; }}
+#go:hover, #allow:hover {{ background: {COPPER_UP}; color: {ON_COPPER}; }}
+#go:disabled {{ background: #4A4136; color: #8E8375; }}
+#go:focus, #allow:focus {{ border: 2px solid {INK}; padding: 6px 18px; }}
+#side {{ background: {SIDE}; border-right: 1px solid {LINE}; }}
+#side QLabel, #side QPushButton {{ color: {INK}; }}
+#side #muted {{ color: {MUTED}; }}
+#side QPushButton {{ background: {CARD}; border: 1px solid {LINE}; }}
+#side QPushButton:hover {{ border-color: {COPPER}; color: {COPPER_UP}; }}
+#side QPushButton:focus {{ border: 2px solid {COPPER}; padding: 6px 13px; }}
+#side #new {{ background: transparent; border: 1px dashed #4A5058; color: {COPPER}; font-weight: 600; }}
+#side #new:hover {{ border: 1px solid {COPPER}; background: #1F1A12; }}
+#side QComboBox {{ background: {CARD}; color: {INK}; border: 1px solid {LINE}; }}
+#side QComboBox QAbstractItemView {{ background: {CARD}; color: {INK}; selection-background-color: {COPPER};
+           selection-color: {ON_COPPER}; }}
 QListWidget {{ background: transparent; border: none; outline: none; }}
-#side QListWidget::item {{ color: #DCE8E4; padding: 8px 10px; border-radius: 6px; }}
-#side QListWidget::item:selected {{ background: white; color: {INK}; }}
-#side QListWidget::item:hover:!selected {{ background: #1D4039; }}
-QDialog QListWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 8px; padding: 4px; }}
+#side QListWidget::item {{ color: #B9BEC4; padding: 8px 10px; border-radius: 0; border-left: 3px solid transparent; }}
+#side QListWidget::item:selected {{ background: {CARD}; color: {INK}; border-left: 3px solid {COPPER}; }}
+#side QListWidget::item:hover:!selected {{ background: #15171A; color: {INK}; }}
+QDialog QListWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 4px; }}
 QDialog QListWidget::item {{ padding: 8px; border-radius: 6px; }}
-QDialog QListWidget::item:selected {{ background: {INK}; color: white; }}
-QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 8px; background: {CARD}; }}
-QTabBar::tab {{ padding: 8px 14px; color: {MUTED}; }}
-QTabBar::tab:selected {{ color: {INK}; font-weight: 600; border-bottom: 3px solid {INK}; }}
+QDialog QListWidget::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
+QDialog QPlainTextEdit {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
+QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 10px; background: {CARD}; }}
+QTabBar::tab {{ padding: 8px 14px; color: {MUTED}; background: transparent; }}
+QTabBar::tab:selected {{ color: {INK}; font-weight: 600; border-bottom: 3px solid {COPPER}; }}
 QProgressBar {{ border: none; background: {LINE}; border-radius: 4px; max-height: 8px; }}
-QProgressBar::chunk {{ background: {INK}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {COPPER}; border-radius: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: #B4C2BD; border-radius: 5px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: #3A4047; border-radius: 5px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: #555C64; }}
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ background: none; height: 0; }}
 QSplitter::handle {{ background: {LINE}; }}
-#panel {{ background: {INK}; border: 1px solid #3B5A54; border-radius: 12px; }}
-#panel QLabel {{ color: white; }}
-#panel #pstate {{ color: #A9C4BD; font-size: 12px; }}
+#panel {{ background: {DEEP}; border: 1px solid {COPPER}; border-radius: 14px; }}
+#panel QLabel {{ color: {INK}; }}
+#panel #pstate {{ color: {COPPER}; font-family: {MONO}; font-size: 12px; }}
 #panel #pact {{ font-size: 15px; font-weight: 600; }}
-#panel #pthought {{ color: #DCE8E4; font-size: 13px; }}
-#panel QPushButton {{ background: #23463F; color: white; border: none; padding: 9px 12px; }}
-#panel QPushButton:hover {{ background: #2F5A51; }}
-#panel #allow {{ background: white; color: {INK}; font-weight: 700; }}
-#panel #allow:hover {{ background: #DCE8E4; }}
+#panel #pthought {{ color: #B9BEC4; font-size: 13px; }}
+#panel QPushButton {{ background: {RAISED}; color: {INK}; border: 1px solid {LINE}; padding: 9px 12px; }}
+#panel QPushButton:hover {{ border-color: {COPPER}; }}
+#panel #allow {{ background: {COPPER}; color: {ON_COPPER}; font-weight: 700; border: none; }}
+#panel #allow:hover {{ background: {COPPER_UP}; }}
 #stop, #panel #stop {{ background: {MARK}; color: #2A0B03; font-weight: 700; border: none; padding: 8px 16px; }}
-#stop:hover, #panel #stop:hover {{ background: #FF7657; }}
+#stop:hover, #panel #stop:hover {{ background: #FF7657; color: #2A0B03; }}
 """
+
+
+def night_palette():
+    """The same colours for whatever the style sheet does not name."""
+    from PySide6.QtGui import QPalette
+    p, R = QPalette(), QPalette.ColorRole
+    for role, colour in ((R.Window, PAPER), (R.WindowText, INK), (R.Base, CARD), (R.AlternateBase, RAISED), (R.Text, INK),
+                         (R.Button, RAISED), (R.ButtonText, INK), (R.BrightText, "#FFFFFF"), (R.ToolTipBase, RAISED),
+                         (R.ToolTipText, INK), (R.Highlight, COPPER), (R.HighlightedText, ON_COPPER), (R.Link, COPPER),
+                         (R.LinkVisited, COPPER_UP), (R.PlaceholderText, "#6C747C")):
+        p.setColor(role, QColor(colour))
+    return p
 
 
 def arrows() -> str:
     """Style sheets can only show an arrow from a picture file, so draw the pictures once."""
     out = ""
-    for name, colour, where in (("dark", INK, "QComboBox"), ("light", "#FFFFFF", "#side QComboBox")):
+    for name, colour, where in (("dark", MUTED, "QComboBox"), ("light", MUTED, "#side QComboBox")):
         pix = QPixmap(24, 24)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
@@ -112,7 +144,7 @@ def arrows() -> str:
     pix.fill(Qt.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(QColor("#FFFFFF"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setPen(QPen(QColor(ON_COPPER), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     p.drawPolyline([QPointF(7, 17), QPointF(13, 23), QPointF(25, 9)])
     p.end()
     f = data_dir() / "tick.png"
@@ -181,7 +213,7 @@ class Prose(QWidget):
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(4, 4, 4, 4)
         self.lay.setSpacing(8)
-        self.parts, self.who = [], label(who, "muted")
+        self.parts, self.who = [], label(who, "who")
         self.lay.addWidget(self.who)
         self.who.setVisible(bool(who))
         self.set(text)
@@ -273,7 +305,7 @@ class ToolCard(QFrame):
         for line in diff.splitlines():
             safe = (line[:400].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                     .replace("  ", "&nbsp; ")) or "&nbsp;"
-            bg = {"+": "#D6EFDC", "-": "#FBDDD5"}.get(line[:1])
+            bg = {"+": "#16382A", "-": "#44211B"}.get(line[:1])
             rows.append(f'<div style="background:{bg}">{safe}</div>' if bg else f"<div>{safe}</div>")
         return "".join(rows)
 
@@ -437,7 +469,7 @@ class LiveView(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        p.fillRect(self.rect(), QColor("#101917" if not self.pix.isNull() else "#DDE5E2"))
+        p.fillRect(self.rect(), QColor("#08090A" if not self.pix.isNull() else "#0F1113"))
         if self.pix.isNull():
             p.setPen(QColor(MUTED))
             p.drawText(self.rect().adjusted(24, 24, -24, -24), Qt.AlignCenter | Qt.TextWordWrap, self.note)
@@ -498,7 +530,7 @@ def app_icon() -> QIcon:
         p.setRenderHint(QPainter.Antialiasing)
         tile = QPainterPath()
         tile.addRoundedRect(QRectF(0, 0, side, side), side * 0.22, side * 0.22)
-        p.fillPath(tile, QColor(INK))
+        p.fillPath(tile, QColor("#15181B"))
         s = side / 64
         p.setPen(QPen(QColor("white"), max(1.0, 2.2 * s)))
         p.setBrush(QColor(MARK))
@@ -550,6 +582,25 @@ def keep_visible(widget):
         return True
     widget.move(max(best.left(), min(g.x(), best.right() - g.width() + 1)),
                 max(best.top(), min(g.y(), best.bottom() - g.height() + 1)))
+    return True
+
+
+def fit_window(widget):
+    """A main window that is not wholly on a real screen (Windows restored one 300% too large, below every
+    monitor) is made to fit the main screen and centred there. Returns whether it had to be."""
+    g = widget.frameGeometry()
+    if any(s.availableGeometry().contains(g) for s in QGuiApplication.screens()):
+        return False
+    screen = QGuiApplication.primaryScreen()
+    try:
+        if widget.windowHandle() is not None:
+            widget.windowHandle().setScreen(screen)
+    except Exception:
+        pass
+    a = screen.availableGeometry()
+    w, h = min(g.width(), a.width() - 40), min(g.height(), a.height() - 60)
+    widget.resize(w, h)
+    widget.move(a.left() + (a.width() - w) // 2, a.top() + (a.height() - h) // 2)
     return True
 
 

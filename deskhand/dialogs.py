@@ -2,7 +2,7 @@
 import re
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QScrollArea, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QInputDialog, QLineEdit, QPlainTextEdit, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
@@ -344,7 +344,6 @@ class SettingsDialog(QDialog):
         self.protected = QPlainTextEdit("\n".join(s.get("protected", [])))
         self.protected.setPlaceholderText("One file or folder per line, for example ~/Documents/tax")
         self.protected.setMinimumHeight(130)
-        self.protected.setStyleSheet("QPlainTextEdit { background: white; border: 1px solid #cfd8d5; border-radius: 8px; padding: 6px; }")
         form.addRow(label(f"Protected files and folders on {win.where}", "title"))
         form.addRow(self.protected)
         form.addRow(label(
@@ -357,7 +356,6 @@ class SettingsDialog(QDialog):
         self.notes = QPlainTextEdit(notes_text(self.listed))
         self.notes.setPlaceholderText("Nothing yet. The models add notes as they work for you; you can also write your own.")
         self.notes.setMinimumHeight(190)
-        self.notes.setStyleSheet(self.protected.styleSheet())
         self.tidy = button("Tidy up", "", self._tidy, "Let the chat model merge doubles and drop what is out of date. "
                                                       "You see its list before anything changes.")
         self.tidy_news = label("", "muted")
@@ -376,11 +374,21 @@ class SettingsDialog(QDialog):
         box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
+        # The page scrolls: on a small screen its parts used to be pressed into one another.
+        page, area = QWidget(), QScrollArea()
+        page.setObjectName("feed")
+        page.setLayout(form)
+        form.setContentsMargins(0, 0, 12, 0)
+        area.setWidget(page)
+        area.setWidgetResizable(True)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setContentsMargins(20, 20, 12, 16)
         lay.setSpacing(18)
-        lay.addLayout(form)
+        lay.addWidget(area, 1)
         lay.addWidget(box)
+        tall = (win.screen().availableGeometry().height() if win.screen() else 900) - 120
+        self.resize(820, max(480, min(page.sizeHint().height() + 110, tall)))
 
     def _tidy(self):
         self.tidy.setEnabled(False)

@@ -1,5 +1,25 @@
 # Changes
 
+## 0.10.3
+From the test of 0.10.2 on the Windows PC.
+- A new look: a workbench at night. Graphite surfaces, warm off-white text and one copper accent for what is yours to press; your own messages carry a copper edge, each model's name line is set in small type of its own, the selected chat has a copper bar. Orange stays for the two things that must not be missed: a question waiting for you, and Stop. The Settings page scrolls instead of squeezing its parts together on a small screen.
+- Trading block, three gaps closed: a control with no name or only an icon is refused in a trading window (many buy and sell buttons are just an icon); what the model says it is pressing is checked as well as the control's own name; text and Enter go only into a field whose name says search, symbol, ticker, find or filter (an unnamed quantity field followed by Enter got through). Bitpanda and Revolut are recognised; Google's Gemini chat is no longer taken for the exchange.
+- Commands on the PC: a web address or page handed to Start-Process, start or explorer is refused (it opened your own browser with your logins); so is `microsoft-edge:`. Downloads and git addresses still work. Protected places are also recognised when named from `$env:APPDATA` or `$env:LOCALAPPDATA`. Still no fence.
+- Commands on the PC: output arrives as UTF-8 (é, £ and ✓ came back broken), and Stop ends a running command with everything it started.
+- Deskhand's browser profile on Windows is in `%LOCALAPPDATA%\Deskhand\browser` (it was in Roaming, which roams and should stay small).
+- Windows: Deskhand's own windows are told by their process, not by a title starting with "Deskhand" (a folder window with that name was skipped). When you are using a window on another screen the model is told so.
+- Keys are not sent when Deskhand cannot find out which window has the keyboard (it used to send them anyway).
+- The main window is put on the main screen when it opens off every screen (Windows had restored it three times too large, below both monitors), and the sign-in question opens over it there.
+- Scrolling on and on: after four scrolls the same way in a row (or Home, End, Page keys) the model is told to stop and answer from what it sees.
+- The screen model is told today's date and weekday.
+- The pointer glide takes a little longer (about 200 ms) so it is easier to see.
+- Windows: a request to the control list that timed out while waiting its turn is dropped; it used to be carried out later.
+- For measuring work on the PC from the machine with the models: a Windows task set (tools/bench/win.py, 16 tasks including a trading stand-in page) that only runs when nobody has used the PC for five minutes, and a count of wasted steps in both sets.
+- Typing waits until the text has arrived in the field the list shows as focused (up to six seconds), and puts it straight into an empty field of a program that is worked through its controls. A program that had only just opened took three to five seconds to accept its first keys: the model saw an empty field, typed again or pressed OK too early. The dialog task went from 10 to 130 s to a steady 8 s.
+- After a look at the list that changed its numbering, the rest of an answer is dropped and the model looks again.
+- A text field without a name is listed with the grey words it shows when empty, or with what it sits next to, and a document is marked as having many lines. In the editor's find-and-replace bar the model had typed into the wrong one of three unnamed fields.
+- Three tests that only make sense on Linux are skipped on Windows.
+
 ## 0.10.2
 From the owner's feedback on 0.10.1 on Windows: open things by command, let me watch it work, never trade.
 - Commands on the computer whose screen is used ("On: this PC"): the screen model can run PowerShell there (bash on Linux and macOS), so it opens programs, Settings pages (`ms-settings:`), files and VS Code directly instead of typing into the Start menu. Off until you allow it on that PC: the window asks once, separately from screen control. Every command is shown in the panel first and needs your Allow under "Ask before every change" and "Ask before commands", as on the Linux machine. Not yet tried on Windows.

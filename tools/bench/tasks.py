@@ -77,11 +77,18 @@ class Edit(Task):
         self.name, self.ask, self.file, self.before, self.want = name, ask, file, before, want
     def setup(self):
         fresh()
+        # The editor keeps unsaved drafts and reopens them next time. A run that was cut short left some, and every
+        # later run began with "Discard changes?". Its notes go to a folder of the test's own, emptied each time
+        # (which also keeps the owner's own editor session out of it).
+        shutil.rmtree(STATE, ignore_errors=True); STATE.mkdir(parents=True)
+        env = {"XDG_DATA_HOME": str(STATE), "XDG_STATE_HOME": str(STATE)}
         if self.before is None:
-            start("gnome-text-editor", "--standalone", "--new-window"); window("Text Editor")
+            start("gnome-text-editor", "--standalone", "--new-window", env=env); window("Text Editor")
         else:
             (BOX / self.file).write_text(self.before)
-            start("gnome-text-editor", "--standalone", str(BOX / self.file)); window(self.file)
+            start("gnome-text-editor", "--standalone", str(BOX / self.file), env=env); window(self.file)
+    def cleanup(self):
+        shutil.rmtree(STATE, ignore_errors=True)
     def check(self, said):
         return read(self.file).strip() == self.want
 
@@ -140,6 +147,7 @@ PAGES = {
 }
 for n in "abcde":
     PAGES[n + ".html"] = f"<title>Other page {n}</title><h1>Other page</h1>"
+STATE = HOME / "dh-state"                                     # the test editor's own notes, see Edit
 WEB = HOME / "dh-web"                                         # outside the box, which every task empties
 
 

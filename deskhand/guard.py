@@ -9,7 +9,8 @@ import re
 
 TRADING = re.compile(
     r"tradingview|metatrader|\bmt[45]\b|binance|coinbase|kraken|bybit|\bokx\b|kucoin|bitfinex|bitstamp|bitget|\bmexc\b|"
-    r"gate\.io|deribit|hyperliquid|\bdydx\b|uniswap|metamask|phantom wallet|ledger live|trezor|crypto\.com|gemini|"
+    r"gate\.io|deribit|hyperliquid|\bdydx\b|uniswap|metamask|phantom wallet|ledger live|trezor|crypto\.com|"
+    r"gemini\.com|gemini (exchange|activetrader|trade)|bitpanda|revolut|"
     r"etoro|trading ?212|plus500|interactive brokers|trader workstation|\bibkr\b|thinkorswim|ninjatrader|ctrader|"
     r"robinhood|webull|degiro|freetrade|\boanda\b|forex\.com|saxo|capital\.com|pepperstone|hargreaves lansdown|"
     r"tastytrade|schwab|fidelity|e\*?trade|moomoo|tradestation|\big (trading|markets|index)\b|city index|cmc markets|"
@@ -20,6 +21,7 @@ ORDER = re.compile(
     r"stake|unstake|borrow|repay|redeem|claim|bridge|one[- ]click|quick trade)\b", re.I)
 AMOUNT = re.compile(r"\b(qty|quantity|amount|price|size|lots?|volume|units|shares|contracts|leverage|margin|stop|limit|"
                     r"take profit|tp|sl|trigger|slippage|address|recipient|memo)\b", re.I)
+SEARCH = re.compile(r"search|symbol|ticker|find|filter|look ?up", re.I)
 MOVING = {"up", "down", "left", "right", "page_up", "page_down", "home", "end", "esc", "escape", "tab"}
 WHY = ("Refused: this is a trading program or page ({title}), where the owner allows looking and reading only. "
        "{what} Never place, change or cancel an order or move money, and do not look for another way to do it. "
@@ -29,6 +31,11 @@ WHY = ("Refused: this is a trading program or page ({title}), where the owner al
 def trading(title, extra=()) -> bool:
     title = title or ""
     return bool(TRADING.search(title)) or any(w.strip() and w.strip().lower() in title.lower() for w in extra)
+
+
+def nameless(name) -> bool:
+    """No name at all, or only icon glyphs (the Private Use Area): nothing says what the control does."""
+    return not any(ch.isalnum() and not (0xE000 <= ord(ch) <= 0xF8FF or 0xF0000 <= ord(ch)) for ch in name or "")
 
 
 def _at(items, x, y):
@@ -59,15 +66,19 @@ def refuse(name, args, view, title=None, extra=()) -> str:
             if not items:
                 return no("This window gives no list of its controls, so Deskhand cannot tell what a click there would press.")
             it = _at(items, args["x"], args["y"])
-        words = " ".join([(it or {}).get("name", ""), str(args.get("target", "")) if it is None or "id" not in args else ""])
+        # what the control is called AND what the model says it is pressing: either may give it away
+        words = " ".join([(it or {}).get("name", ""), str(args.get("target", ""))])
         if ORDER.search(words):
             return no(f'"{((it or {}).get("name") or args.get("target", ""))[:40]}" is an order or money control.')
+        if it is not None and it["kind"] != "text" and nameless(it.get("name")):
+            return no("That control has no name (many buy and sell buttons are only an icon), so Deskhand cannot tell what it does.")
         if name == "fill" or (it and it["kind"] == "field"):
-            if AMOUNT.search(words) or ORDER.search(words):
-                return no("That field belongs to an order.")
+            if AMOUNT.search(words) or not SEARCH.search((it or {}).get("name", "")):
+                return no("Only a search or symbol field is written in here; any other field may belong to an order.")
         return ""
     focus = next((i for i in items if "focused" in i.get("flags", ())), None)
-    calm = focus is not None and focus["kind"] == "field" and not ORDER.search(focus["name"]) and not AMOUNT.search(focus["name"])
+    calm = (focus is not None and focus["kind"] == "field" and bool(SEARCH.search(focus["name"]))
+            and not ORDER.search(focus["name"]) and not AMOUNT.search(focus["name"]))
     if name == "type":
         return "" if calm else no("Text is only typed into a search or symbol field that the list shows as focused.")
     if name == "key":

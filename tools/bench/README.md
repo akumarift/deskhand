@@ -25,6 +25,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.1 | 59 of 60 (98%) | 19 of 20 | 14.9 | 5.4 | 3.6 | 79 |
 | 0.10.2, first cut | 58 of 60 (97%) | 18 of 20 | 14.4 | 5.0 | 3.2 | 80 |
 | 0.10.2 as released | 60 of 60 (100%) | 20 of 20 | 13.3 | 4.6 | 3.3 | 80 |
+| 0.10.3 (one edit-replace run failed; fixed afterwards by naming unnamed fields, 6 of 6) | 59 of 60 (98%) | 19 of 20 | 13.2 | 4.9 | 3.3 | 80 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed
@@ -50,4 +51,6 @@ Learned after 0.10.0:
 
 Not yet measured separately: screenshot with every step against only when needed, acting while the answer is written
 against after, picture-only work, and the pointer glide (on in 0.10.2, about 0.15 s per click). The Windows task set
-is in windows.md; nothing has been measured there.
+for a person is in windows.md; win.py runs a 16-task set on the PC from here when the PC is idle (see its first lines).
+Nothing has been measured there yet. `bench.sh <label>` runs both sets. From 0.10.3 on each run also counts wasted steps
+(actions after which the screen was as before): 0.6 per task in 0.10.3.
