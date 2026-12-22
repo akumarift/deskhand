@@ -609,7 +609,7 @@ def test_second_look_for_the_named_target():
     assert Action("click", {"target": "the Save button", "x": 1, "y": 2}).label() == "Click the Save button" and Action("click", {"x": 1, "y": 2}).label() == "Click"
 
 
-def test_small_panels_go_to_the_other_monitor(monkeypatch):
+def test_small_panels_stay_on_the_screen_in_use_unless_asked(monkeypatch):
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from deskhand import widgets
@@ -622,10 +622,61 @@ def test_small_panels_go_to_the_other_monitor(monkeypatch):
     class Panel:
         def screen(self): return one
     monkeypatch.setattr(widgets, "QGuiApplication", Fake)
-    assert widgets.corner_screen(Panel(), away_from=one) is two and widgets.corner_screen(Panel(), away_from=two) is one
-    assert widgets.corner_screen(Panel()) is one                       # nothing to keep away from: where it is
+    assert widgets.corner_screen(Panel(), on=one) is one and widgets.corner_screen(Panel(), on=two) is two
+    assert widgets.corner_screen(Panel()) is one                       # no screen named: where it is
+    assert widgets.corner_screen(Panel(), on=one, other=True) is two   # the owner asked for the other monitor
     Fake.screens = staticmethod(lambda: [one])
-    assert widgets.corner_screen(Panel(), away_from=one) is one        # a single monitor: its corner
+    assert widgets.corner_screen(Panel(), on=one, other=True) is one   # a single monitor: its corner
+
+
+def test_a_panel_that_ended_up_off_every_screen_comes_back(monkeypatch):
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QRect
+    from deskhand import widgets
+
+    class S:
+        def __init__(self, *r): self.r = QRect(*r)
+        def availableGeometry(self): return self.r
+    main, above = S(0, 0, 3440, 1400), S(-207, -2160, 1280, 720)
+
+    class Fake:
+        screens = staticmethod(lambda: [main, above])
+        primaryScreen = staticmethod(lambda: main)
+
+    class P:
+        def __init__(self, *r): self.g = QRect(*r)
+        def frameGeometry(self): return self.g
+        def move(self, x, y): self.g.moveTo(x, y)
+    monkeypatch.setattr(widgets, "QGuiApplication", Fake)
+    p = P(2562, -813, 1020, 618)                     # where 0.10.0 put it on a PC with a second screen above: nowhere
+    assert widgets.keep_visible(p) and main.r.contains(p.g)
+    p = P(3300, 1300, 340, 200)                      # dragged half off the edge
+    assert widgets.keep_visible(p) and main.r.contains(p.g) and p.g.x() == 3440 - 340
+    p = P(100, 100, 340, 200)
+    assert not widgets.keep_visible(p) and p.g.x() == 100
+
+
+def test_windows_typing_is_sent_as_characters():
+    from deskhand.hands import unicode_keys
+    assert unicode_keys("a£\n\t") == [("u", 97), ("u", 0xA3), ("vk", 13), ("vk", 9)]
+    assert unicode_keys("x\r\ny") == [("u", 120), ("vk", 13), ("u", 121)]
+    assert unicode_keys("😀") == [("u", 0xD83D), ("u", 0xDE00)]
+
+
+def test_the_models_are_told_which_computer_the_screen_belongs_to():
+    class Win(Screen):
+        os = "Windows"
+    m = Model(js("done", text="ok"))
+    systems = []
+    ask = m.ask
+    m.ask = lambda system, *a, **k: (systems.append(system), ask(system, *a, **k))[1]
+    o = Owner()
+    o.notes = lambda: "- a note"
+    run(m, owner=o, screen=Win())
+    assert "operate a Windows computer" in systems[0] and "no GNOME" in systems[0] and "bash," not in systems[0]
+    from deskhand.chat import ELSEWHERE
+    assert "Windows PC" in ELSEWHERE.format(os="Windows")
 
 
 def test_settings_from_a_newer_version_are_kept(tmp_path, monkeypatch):
@@ -748,6 +799,25 @@ def test_the_same_thing_twice_without_effect_asks_for_another_way():
     assert "changed nothing twice" in m.prompts[3] and "changed nothing twice" not in m.prompts[1]
 
 
+def test_going_round_in_circles_is_said_and_then_stopped():
+    class Flip(Screen):
+        def capture(self): return Image.new("RGB", self.size, (200, 200, 200) if len(self.did) % 2 else (0, 0, 0))
+    m = Model(*[js("key", keys="tab")] * 6, js("done", text="it was done already"))
+    a, o, s = run(m, screen=Flip())
+    assert "round in circles" in m.prompts[4] and "round in circles" not in m.prompts[3]
+    assert o.states[-1] == ("done", "it was done already")
+    a, o, s = run(Model(*[js("key", keys="tab")] * 40), screen=Flip(), max_steps=40)
+    assert o.states[-1][0] == "failed" and "same screen" in o.states[-1][1] and len(s.did) < 20
+
+    class Still(Screen):
+        def capture(self): return Image.new("RGB", self.size)
+    a, o, s = run(Model(*[js("key", keys="tab")] * 40), screen=Still(), max_steps=40)            # nothing ever changes
+    assert o.states[-1][0] == "failed" and "same screen" in o.states[-1][1] and len(s.did) < 12
+    m = Model(*[js("run_command", command="true")] * 12, js("done", text="twelve commands"))      # commands show nothing
+    a, o, s = run(m, screen=Still(), max_steps=40)
+    assert o.states[-1] == ("done", "twelve commands")
+
+
 def test_render_is_compact():
     from deskhand.elements import render
     text = render([{"id": i, "kind": "button", "name": f"b{i}", "value": "", "flags": ["focused"] if i == 1 else []} for i in range(1, 200)])
@@ -834,6 +904,7 @@ def test_acts_while_the_answer_is_still_being_written():
     assert len(s.did) == 2 and all(n == 0 for n, _ in first)
 
 
+@linux
 def test_control_lists_from_another_computer():
     from deskhand.engine import _RemoteControls
     from deskhand.hands import Hands

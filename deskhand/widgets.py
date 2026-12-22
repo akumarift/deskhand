@@ -520,13 +520,51 @@ def picture64(image: QImage) -> str:
     return base64.b64encode(bytes(buf.data())).decode()
 
 
-def corner_screen(widget, away_from=None):
-    """The screen a small panel should sit on: another one than `away_from` when there is one."""
-    screens = QGuiApplication.screens()
-    others = [s for s in screens if s is not away_from]
-    if away_from is not None and others:
-        return others[0]
-    return away_from or widget.screen() or QGuiApplication.primaryScreen()
+def corner_screen(widget, on=None, other=False):
+    """The screen a small panel should sit on: the one being worked on (`on`), else the one the widget is on.
+    Another monitor only when the owner chose that (`other`) and there is one: nothing of Deskhand's goes to a
+    second screen unasked."""
+    home = on or widget.screen() or QGuiApplication.primaryScreen()
+    if other:
+        rest = [s for s in QGuiApplication.screens() if s is not home]
+        if rest:
+            return rest[0]
+    return home
+
+
+def keep_visible(widget):
+    """Move a panel wholly inside a real screen if any part of it is outside all of them. A panel that holds
+    Stop must never be out of reach. Returns whether it had to be moved."""
+    g = widget.frameGeometry()
+    areas = [s.availableGeometry() for s in QGuiApplication.screens()]
+    if not areas or any(a.contains(g) for a in areas):
+        return False
+
+    def shared(a):
+        i = a.intersected(g)
+        return max(0, i.width()) * max(0, i.height())
+    best = max(areas, key=shared)
+    if not shared(best):                             # on no screen at all: back to the main one's corner
+        best = QGuiApplication.primaryScreen().availableGeometry()
+        widget.move(best.right() - g.width() - 16, best.bottom() - g.height() - 16)
+        return True
+    widget.move(max(best.left(), min(g.x(), best.right() - g.width() + 1)),
+                max(best.top(), min(g.y(), best.bottom() - g.height() + 1)))
+    return True
+
+
+def put_in_corner(widget, screen, right=True):
+    """The bottom corner of that screen, then checked: with monitors of different scaling the first move can land
+    somewhere else, and the window system may shift it again a moment later."""
+    try:
+        if widget.windowHandle() is not None:
+            widget.windowHandle().setScreen(screen)
+    except Exception:
+        pass
+    a = screen.availableGeometry()
+    widget.move(a.right() - widget.width() - 16 if right else a.left() + 16, a.bottom() - widget.height() - 16)
+    keep_visible(widget)
+    QTimer.singleShot(400, lambda: widget.isVisible() and keep_visible(widget) and hasattr(widget, "moved") and widget.moved.emit())
 
 
 class MiniWatch(QFrame):
@@ -554,9 +592,8 @@ class MiniWatch(QFrame):
         self.resize(440, 300)
         self._grab = None
 
-    def place(self, away_from=None):
-        a = corner_screen(self, away_from).availableGeometry()
-        self.move(a.right() - self.width() - 16, a.bottom() - self.height() - 16)
+    def place(self, on=None, other=False):
+        put_in_corner(self, corner_screen(self, on, other))
 
     def mousePressEvent(self, e):
         self._grab = e.globalPosition().toPoint() - self.pos()
@@ -567,6 +604,7 @@ class MiniWatch(QFrame):
 
     def mouseReleaseEvent(self, e):
         self._grab = None
+        keep_visible(self)
 
 
 class Panel(QFrame):
@@ -607,12 +645,13 @@ class Panel(QFrame):
         area = self.screen().availableGeometry()
         if self.y() > area.center().y() - self.height() // 2:     # sits low: grow upwards
             self.move(self.x(), max(area.top(), bottom - self.height()))
+        keep_visible(self)
         self.moved.emit()
 
-    def dock(self, right=True, away_from=None):
-        """Bottom corner of a screen. With two monitors, the one that is NOT being worked on, so it is never in the way."""
-        a = corner_screen(self, away_from).availableGeometry()
-        self.move(a.right() - self.width() - 16 if right else a.left() + 16, a.bottom() - self.height() - 16)
+    def dock(self, right=True, on=None, other=False):
+        """Bottom corner of the screen being worked on (it is greyed out of the model's screenshots). On another
+        monitor only if the owner chose that."""
+        put_in_corner(self, corner_screen(self, on, other), right)
         self.moved.emit()
 
     def set_waiting(self, on):
@@ -629,6 +668,8 @@ class Panel(QFrame):
 
     def mouseReleaseEvent(self, _):
         self._grab = None
+        if keep_visible(self):
+            self.moved.emit()
 
 
 class Input(QPlainTextEdit):

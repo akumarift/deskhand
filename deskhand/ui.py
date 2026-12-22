@@ -7,10 +7,12 @@ import time
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QTextCursor
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QProgressBar, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout,
+                               QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon,
+                               QVBoxLayout,
                                QWidget)
 
 from . import __version__, link, update
+HERE_OS = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
 from .widgets import (CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip,
@@ -395,7 +397,8 @@ class Main(QWidget):
         need = hands.missing()
         if need:
             if not confirm(self, "To let a model work on this computer, Deskhand needs some small extra parts here "
-                                 f"({' and '.join(need)}). Install them now? It takes a minute.", "Install"):
+                                 f"({' and '.join(need)}). They are downloaded from pypi.org, the usual source for "
+                                 "Python packages. Install them now? It takes a minute.", "Install"):
                 return
             self.where_btn.setEnabled(False)
             self.where_btn.setText("Installing…")
@@ -797,7 +800,7 @@ class Main(QWidget):
             elif picture:
                 self._attach(None)
         self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind,
-                 **({"picture": picture} if picture else {}), **({"where": "window"} if self.here and not self.local else {}))
+                 **({"picture": picture} if picture else {}), **({"where": "window", "os": HERE_OS} if self.here and not self.local else {}))
 
     def _answer(self, kind):
         self.allow.hide()
@@ -839,7 +842,8 @@ class Main(QWidget):
             self._point(e)
         elif ev == "dodge":
             mid = self.panel.screen().availableGeometry().center().x()
-            self.panel.dock(right=self.panel.geometry().center().x() < mid, away_from=self._screen())
+            self.panel.dock(right=self.panel.geometry().center().x() < mid, on=self._screen(),
+                            other=self.cfg.panel_other_screen)
             self.ask("ack", n=e["ack"])
         elif ev == "frame":
             (self.mini.live if self.mini.isVisible() else self.live).frame(e["jpeg"], e.get("mouse"), e.get("who", ""))
@@ -1002,7 +1006,7 @@ class Main(QWidget):
         """Swap the window for the small on-top panel, or back."""
         if on:
             self.mini.live.say("Waiting for the first picture…")
-            self.mini.place(self.screen())           # the other monitor if there is one, else this one's corner
+            self.mini.place(self.screen(), self.cfg.panel_other_screen)     # this window's screen, unless set otherwise
             self.mini.show()
             self.mini.raise_()
             self.ask("watch", on=True)
@@ -1019,7 +1023,8 @@ class Main(QWidget):
     def changeEvent(self, e):
         super().changeEvent(e)
         # Minimised while a model is on another machine's screen: keep an eye on it through the small panel.
-        if e.type() == e.Type.WindowStateChange and self.isMinimized() and not self.local and not self.small.isChecked() \
+        if e.type() == e.Type.WindowStateChange and self.isMinimized() and not self.local and not self.aside \
+                and not self.small.isChecked() \
                 and any(s.get("screen") for s in self.states.values()):
             QTimer.singleShot(0, lambda: self.small.setChecked(True))
 
@@ -1040,10 +1045,13 @@ class Main(QWidget):
             self.aside = True
             self.panel.thought.setText("")
             self.watch.setChecked(False)
-            self.hide()
+            # Minimised, not hidden: the taskbar still brings the window back whatever happens to the panel.
+            self._state = self.windowState()
+            self.showMinimized()
             self.panel.show()
             self.panel.fit()
-            self.panel.dock(away_from=self._screen())    # with two monitors: on the one the model does not use
+            self.panel.dock(on=self._screen(), other=self.cfg.panel_other_screen)
+            self._tray(True)
         self.panel.raise_()
         self.panel.set_waiting(s["name"] == "waiting")
         if s["name"] == "thinking":
@@ -1062,11 +1070,25 @@ class Main(QWidget):
         for m in self.markers:
             m.hide()
         self.panel.hide()
+        self._tray(False)
         self.ask("rect", rect=None)
+        self.setWindowState(getattr(self, "_state", self.windowState()) & ~Qt.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
         self.input.setFocus()
+
+    def _tray(self, on):
+        """An icon next to the clock while a model works on this screen: one more way to Stop and to get the window."""
+        if getattr(self, "tray", None) is None:
+            if not on or not QSystemTrayIcon.isSystemTrayAvailable():
+                return
+            self.tray, self._tray_menu = QSystemTrayIcon(app_icon(), self), QMenu()
+            self._tray_menu.addAction("Stop the model", lambda: self.ask("stop", id=self._screen_chat()))
+            self._tray_menu.addAction("Show Deskhand", lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+            self.tray.setContextMenu(self._tray_menu)
+            self.tray.setToolTip("Deskhand: a model is working on this screen. Right-click to stop it.")
+        self.tray.setVisible(on)
 
     def _screen(self):
         for s in QGuiApplication.screens():

@@ -90,9 +90,11 @@ class _Turn:
     picture: bool
     unchanged: bool
     front: str | None
+    pre: Image.Image | None = None      # the screen just before its last action
     seen: int = 0               # how many of its actions were taken up
     last: int | None = None     # how many it has in all, once the answer is complete
     acted: bool = False
+    command: bool = False       # it ran a command: those change nothing on the screen and that is fine
     over: bool = False          # nothing more of this answer is done
     bad: Exception | None = None
     result: tuple | None = None
@@ -213,6 +215,7 @@ class Agent(Control):
         self._picture = False       # the next turn needs a screenshot whatever the list says
         self._tried = {}            # what was done with no effect, and how often
         self._listing = None        # the list as it was last turn
+        self._shots = []            # the screen at the start of earlier turns, small
         self.past: list[_Past] = []
         self.steps: list[Step] = []
         self._mouse = None          # where we left the mouse; None = the owner may be moving it
@@ -221,6 +224,11 @@ class Agent(Control):
         self.hooks.point([])
         img = self.desktop.capture()
         self.hooks.seen(img)
+        return self._grey(img)
+
+    def _grey(self, img):
+        """The owner's panel is not part of the screen the model works on: neither in its picture nor when
+        judging whether the screen has changed (the panel's own text changes all the time)."""
         if rect := self.hooks.panel_rect():
             x, y, w, h = rect
             img.paste((128, 128, 128), (x, y, x + w, y + h))
@@ -242,7 +250,8 @@ class Agent(Control):
         v = self.view
         if v is not None:
             if getattr(self, "_closed", ""):
-                lines.append(f'\nThe window "{self._closed}" has closed.')
+                lines.append(f'\nThe window "{self._closed}" has closed. If your last action was meant to confirm or '
+                             "close it, that worked.")
             lines.append(f'\nWindow in front: "{v["title"]}"' if v["title"] else "\nNo program window is in front.")
             if v["items"]:
                 lines.append('Its controls (number, kind, "name", = "content", [state]):\n' + render(v["items"]))
@@ -255,6 +264,14 @@ class Agent(Control):
         lines.append("Answer with the JSON object.")
         return "\n".join(lines)
 
+    def _circling(self, screen, acted):
+        """How often the screen has looked just like this before: the turn just before aside (that one is
+        'unchanged'), and all told. Coming back to the same screen again and again is going round in circles."""
+        small = screen.convert("L").resize((screen.width // 2, screen.height // 2), Image.BILINEAR)
+        same = [not differs(old, small) for old in self._shots] if acted else []
+        self._shots = (self._shots + [small])[-30:]
+        return sum(same[:-1]), sum(same)
+
     def _system(self, sent):
         coords = ("Positions: x runs from 0 (left edge) to 1000 (right edge), y from 0 (top) to 1000 (bottom)."
                   if self.mode == "grid" else
@@ -263,8 +280,11 @@ class Agent(Control):
             launch = ("Commands run in bash, in the owner's home folder, without a window. "
                       "To open a program use run_command with its name followed by &.")
         else:
-            launch = ("To open a program press the win key, type its name and press enter. The owner has switched "
-                      "commands off: do not type commands into a terminal window either.")
+            launch = {"Windows": "This is Windows, not Linux: there is no GNOME, no Activities overview and no bash here. "
+                                 "To open a program press the win key, type its name and press enter.",
+                      "macOS": "This is macOS: to open a program press cmd+space, type its name and press enter.",
+                      }.get(self.os, "To open a program press the win key, type its name and press enter.")
+            launch += " The owner has switched commands off: do not type commands into a terminal window either."
         n = 2 if self.commands else 1
         order = ORDER[self.listed].format(command=COMMAND if self.commands else "", n=n, m=n + 1, o=n + 2)
         return SYSTEM.format(os=self.os, sees=SEES[self.listed], actions=describe(self.commands, self.listed),
@@ -345,7 +365,7 @@ class Agent(Control):
                 self.controls.close()
 
     def _work(self):
-        before, self._bad, self._dodged = None, 0, 0
+        before, self._bad, self._dodged, self._commanded = None, 0, 0, False
         self._sleep(0.8)                        # let our own window disappear
         while len(self.steps) < self.cfg.max_steps:
             turn = None
@@ -359,6 +379,17 @@ class Agent(Control):
                 was, self.view = (self.view or {}).get("title"), self._list()
                 self._closed = was if was and self.view and was != self.view["title"] and was not in self.view["others"] else ""
                 unchanged = before is not None and not differs(before, screen)
+                n, all_told = self._circling(screen, before is not None and not self._commanded)
+                if all_told >= 8:
+                    return False, ("Stopped: the model kept coming back to the same screen without getting further. "
+                                   "Check what is on the screen; the task may be partly done.")
+                if n >= 2 and not unchanged:
+                    self.past.append(_Past(
+                        f"You have now come back to this exact screen {n + 1} times: you are going round in circles. "
+                        "Read what happened so far. If the owner's task is in fact done, use done and say what you did "
+                        "and what you could not check. If it is not, do something you have not tried yet, or use done "
+                        "and say what stopped you."))
+                    self._picture = True
                 now = (self.view["title"], render(self.view["items"])) if self.view else None
                 if unchanged or (before is not None and now is not None and now == self._listing):
                     # nothing happened, or something appeared that the list does not name (a right-click menu,
@@ -418,9 +449,9 @@ class Agent(Control):
                     self._bad = 0
                 if turn.result:
                     return turn.result
-                before = screen if turn.acted else None
+                before, self._commanded = (screen if turn.acted else None), turn.command
                 if turn.acted:
-                    self._settle()
+                    self._settle(since=turn.pre)
             except _Paused:
                 step = self.steps[-1] if self.steps else None
                 if step and step.status == "waiting":
@@ -482,6 +513,9 @@ class Agent(Control):
         if action.name == "done":
             turn.result, turn.over = (True, action.args["text"]), True
             return
+        if action.name not in ("look", "wait", "done"):
+            turn.pre = self._grey(self.desktop.capture()) if i else turn.screen
+        turn.command = turn.command or action.name == "run_command"
         done = self._perform(step, first=i == 0)
         if done and action.name in ("right_click", "scroll", "drag"):
             self._picture = True                         # menus that pop up are often missing from the list
@@ -556,13 +590,21 @@ class Agent(Control):
         return Action(action.name, {**action.args, "x": min(W - 1, left + round(x * w / span[0])),
                                     "y": min(H - 1, top + round(y * h / span[1]))}, action.thought)
 
-    def _settle(self, most=None):
-        """Wait until the screen has stopped changing, at most the settle time, instead of always the full time."""
+    def _settle(self, most=None, since=None):
+        """Wait until the screen has stopped changing, at most the settle time, instead of always the full time.
+        With `since` (the screen before the action): first give the program up to a second to begin reacting.
+        Without that, a slow program looked untouched, and the model did the same thing again."""
         end = time.monotonic() + min(self.cfg.settle, most or self.cfg.settle)
+        begun = since is None
+        start = time.monotonic() + min(1.0, self.cfg.settle)
         last = None
         while time.monotonic() < end:
             self._sleep(min(0.2, max(0.0, end - time.monotonic())))
-            now = self.desktop.capture()
+            now = self._grey(self.desktop.capture())
+            if not begun:
+                begun = differs(since, now) or time.monotonic() >= start
+                if not begun:
+                    continue
             if last is not None and not differs(last, now):
                 return
             last = now

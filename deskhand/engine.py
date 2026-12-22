@@ -308,6 +308,8 @@ class Job(Hooks):
             self.e.frame(image)
 
     def notes(self):
+        if self.host is not None:                # another computer's screen: what was learned about this machine
+            return "\n".join(f"- {n['text']}" for n in self.e.memory.listed() if n["kind"] == "you")    # is not true there
         return "\n".join(f"- {t}" for t in self.e.memory.texts())
 
     def context(self, share, cut):
@@ -753,7 +755,7 @@ class Engine:
             box[1] = {"ok": bool(ok), "result": result, "error": error}
             box[0].set()
 
-    def op_send(self, v, id, text, kind="chat", picture=None, where="", **_):
+    def op_send(self, v, id, text, kind="chat", picture=None, where="", os="", **_):
         c, text = self._chat(id), text.strip()
         if not text and picture:
             text = "Look at this picture."
@@ -795,7 +797,9 @@ class Engine:
             else:
                 helpers = {m.label: m for m in self.lib.models.values() if not m.hidden and m.id != model.id}
                 job.agent = ChatAgent(c["items"], c["folder"], Client(model), Client(screen_model), screen,
-                                      self.cfg, job, memory=self.memory, helpers=helpers)
+                                      self.cfg, job, memory=self.memory, helpers=helpers,
+                                      screen_os=(os if os in ("Windows", "macOS", "Linux") else "Windows")
+                                      if job.host is not None else "")
             self.jobs[id] = job
         if c["title"] == "New chat":
             c["title"] = " ".join(text.split())[:60]

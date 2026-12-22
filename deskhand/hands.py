@@ -26,6 +26,53 @@ def missing() -> list:
     return out
 
 
+def unicode_keys(text):
+    """Text as the keys to send on Windows: ("vk", code) for Enter and Tab, ("u", unit) for every UTF-16 unit."""
+    out = []
+    for ch in str(text).replace("\r\n", "\n").replace("\r", "\n"):
+        if ch in "\n\t":
+            out.append(("vk", 0x0D if ch == "\n" else 0x09))
+        else:
+            raw = ch.encode("utf-16-le")
+            out += [("u", int.from_bytes(raw[i:i + 2], "little")) for i in range(0, len(raw), 2)]
+    return out
+
+
+def type_windows(text, pause=0.008):
+    """Type as characters, not as keys of a layout: SendInput with KEYEVENTF_UNICODE, one character at a time
+    with a short breath. Sending key codes at full speed dropped and garbled characters on a UK keyboard.
+    Returns how many keys were sent before Windows refused one (all of them, normally)."""
+    import ctypes
+    from ctypes import wintypes
+    ptr = ctypes.c_size_t
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ptr)]
+
+    class MOUSEINPUT(ctypes.Structure):                 # only so that the union has its real size
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ptr)]
+
+    class _U(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+    send = ctypes.windll.user32.SendInput
+    send.argtypes, send.restype = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int), wintypes.UINT
+    keys = unicode_keys(text)
+    for n, (kind, code) in enumerate(keys):
+        pair = (INPUT * 2)()
+        for i, up in enumerate((0, 2)):                 # 2 = KEYEVENTF_KEYUP, 4 = KEYEVENTF_UNICODE
+            pair[i].type = 1
+            pair[i].u.ki = KEYBDINPUT(code, 0, up, 0, 0) if kind == "vk" else KEYBDINPUT(0, code, 4 | up, 0, 0)
+        if send(2, pair, ctypes.sizeof(INPUT)) != 2:
+            return n
+        time.sleep(pause)
+    return len(keys)
+
+
 class Hands:
     def __init__(self):
         self.x = None
@@ -111,7 +158,17 @@ class Hands:
                     pass
 
     def type(self, text):
-        for line_no, line in enumerate(str(text).split("\n")):
+        text = str(text)
+        if sys.platform == "win32":
+            try:
+                sent = type_windows(text)
+            except Exception:
+                sent = 0
+            if sent >= len(unicode_keys(text)):
+                return
+            if sent:
+                raise DesktopError("Windows stopped taking the typing part of the way through. Look at what arrived.")
+        for line_no, line in enumerate(text.split("\n")):
             if line_no:
                 self.keys.press(self._kb.Key.enter)
                 self.keys.release(self._kb.Key.enter)

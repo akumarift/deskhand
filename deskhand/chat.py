@@ -23,6 +23,9 @@ Working folder: {folder}
 - If a tool fails, read the message and try another way. If you cannot do it, say so.
 - The owner has protected these places. Never read, change, move or delete them, by any tool or command: {locked}"""
 
+ELSEWHERE = """
+- In this chat use_screen does not work on this Linux computer. The owner has pointed it at the computer they are sitting at, a {os} PC, which is a different machine. When they ask for something in a program or on the screen, they mean that {os} PC: hand it to use_screen, and write the task in terms of {os} (its programs, its Start menu or launcher), never Linux ones. Your file tools and run_command work here on the Linux computer only and do not reach the {os} PC. Notes of the kind machine are about this Linux computer, not the {os} PC; if you save a note about the {os} PC, say in the note that it is about that PC."""
+
 GUEST = """You are a helpful assistant. You are talking with {name}, a guest of the person who owns the computer you run on. You have no tools here: you cannot open files, run commands, browse or use a screen, and you do not pretend that you can. Answer from what you know and say so when you do not know."""
 
 LEARNING = """
@@ -116,8 +119,10 @@ def history(items, native, budget, sees=True) -> list:
 class ChatAgent(Control):
     """hooks: like the screen agent's, plus add(item) -> index, change(index), stream(text, thought)."""
 
-    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest="", helpers=None):
+    def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest="", helpers=None,
+                 screen_os=""):
         super().__init__()
+        self.screen_os = screen_os          # set when use_screen works on another computer than this one
         self.items, self.client, self.screen_client = items, client, screen_client
         self.open_desktop, self.cfg, self.hooks = open_desktop, cfg, hooks
         self.files = Files(folder, cfg.locked())
@@ -191,6 +196,8 @@ class ChatAgent(Control):
         while True:
             native = self.client.native_tools
             system = SYSTEM.format(folder=self.files.root, locked=", ".join(map(str, self.files.locked_roots)))
+            if self.screen_os and "use_screen" in self.names:
+                system += ELSEWHERE.format(os=self.screen_os)
             if self.helpers:
                 system += "\n- Other models you can consult with ask_model: " + ", ".join(self.helpers) + "."
             if self.guest:

@@ -100,6 +100,7 @@ class ViewerSettings(_Stored):
     machines: list = field(default_factory=list)  # [{"name", "host", "user", "port", "key"}]
     last: str = ""
     hands: list = field(default_factory=list)     # machines whose models may work on THIS computer's screen
+    panel_other_screen: bool = False              # put the small panels on a second monitor instead of the one in use
 
 
 def menu_models(models: list, screen: bool = False) -> list:

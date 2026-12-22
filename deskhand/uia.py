@@ -21,7 +21,7 @@ TERMINAL_TITLE = re.compile(r"powershell|command prompt|cmd\.exe|windows termina
 class Uia:
     def __init__(self, offset=(0, 0), size=None):
         self.offset, self.size = offset, size
-        self._q, self._kept, self._auto = queue.Queue(), {}, None
+        self._q, self._kept, self._auto, self._pages = queue.Queue(), {}, None, []
         self.windows, self.own_front = [], False
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -127,6 +127,9 @@ class Uia:
             if depth and c.IsOffscreen:
                 return
             kind = KINDS.get(c.ControlTypeName)
+            if kind == "field" and c.ControlTypeName == "DocumentControl" and self._page(c):
+                kind = None                          # a web page as a whole: its parts are what counts
+                self._pages.append(c)
             if kind:
                 it = self._item(c, kind, inside)
                 if it:
@@ -138,6 +141,15 @@ class Uia:
         except Exception:
             return
 
+    @staticmethod
+    def _page(c):
+        """A browser's page (Chrome, Edge, Firefox, and programs built on them) rather than an editor's text."""
+        try:
+            return (c.FrameworkId or "") in ("Chrome", "Gecko") or "Chrome_RenderWidgetHostHWND" in (c.ClassName or "") \
+                or "MozillaWindowClass" in (c.ClassName or "")
+        except Exception:
+            return False
+
     def _look(self):
         tops = self._tops()
         self.own_front = any(t["active"] and t["own"] for t in tops)
@@ -146,9 +158,18 @@ class Uia:
             tops[0]["active"] = True                 # top-level windows come front to back
         self.windows = tops
         front = next((t for t in tops if t["active"]), None)
-        out = []
+        out, self._pages = [], []
         if front:
             self._walk(front["c"], out, time.monotonic() + 2.5)
+            try:
+                # A browser only starts describing its page once somebody has asked: the first answer has the
+                # toolbar and an empty page. Ask once more after a moment.
+                if self._pages and not any(p.GetFirstChildControl() for p in self._pages):
+                    time.sleep(0.7)
+                    out, self._pages = [], []
+                    self._walk(front["c"], out, time.monotonic() + 2.5)
+            except Exception:
+                pass
         self._kept = {i: c for i, (c, _) in enumerate(out, 1)}
         return {"title": front["title"] if front else "", "items": [{"id": i, **it} for i, (_, it) in enumerate(out, 1)],
                 "others": [t["title"] for t in tops if not t["active"]]}
@@ -194,6 +215,7 @@ class Uia:
 
     def _front(self, title):
         want = " ".join(str(title).lower().split())
+        self.windows = [t for t in self._tops() if not t["own"]]      # as they are now, also before the first look
         hit = ([t for t in self.windows if t["title"].lower() == want]
                or [t for t in self.windows if want and want in t["title"].lower()])
         if not hit:

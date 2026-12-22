@@ -1,5 +1,16 @@
 # Changes
 
+## 0.10.1
+From the first test of 0.10.0 on a Windows PC with a second monitor, and from the slow runs of the task set.
+- The step panel (Allow, Skip, Pause, Stop) stays on the screen that is being worked on, in its bottom corner, greyed out of the model's screenshots. 0.10.0 put it on "the other monitor", and with a second monitor above the main one it landed outside both: the owner could not reach Stop. Nothing of Deskhand's goes to a second monitor any more unless `panel_other_screen` is set in viewer.json. Every placement and every drag is checked, and a panel that is not wholly on a screen is moved back onto one.
+- While a model works on this screen the main window is minimised, not hidden: the taskbar brings it back. An icon next to the clock offers Stop and Show Deskhand (where the desktop has such icons).
+- The models are told which computer the screen belongs to. With "On: this PC" the chat model was still told it worked on Linux and briefed the screen model for GNOME on a Windows PC. Notes about the Linux machine are no longer handed to the screen model when it works on another computer.
+- Windows: typing is sent as characters (SendInput, Unicode), one at a time with a short breath, instead of key codes at full speed, which dropped and garbled characters on a UK keyboard. Not yet tried on Windows.
+- Windows: switching to a window by title works before the first list was read. A browser's page is listed by its parts (links, fields, buttons), not as one big text field, and is asked a second time when the first answer is still empty. Not yet tried with Chrome.
+- The question about installing the extra parts says that they come from pypi.org.
+- Going round in circles: when the model keeps coming back to the same screen it is told so and asked to finish honestly or try something new; after nine times the job stops. (In 0.10.0 a few jobs that were in fact done ran on to the step limit looking for proof.)
+- When a window closes after the model's action, it is told that confirming or closing it worked.
+
 ## 0.10.0
 - Screen control works from the controls themselves where the desktop names them. The model gets a numbered list of the buttons, fields and menu items of the window in front ("14 button Save") and answers "click 14"; Deskhand clicks the exact middle. No more aiming from a picture for anything that is in the list. On a fixed set of 20 tasks run three times each with a local model: 51 of 60 passed at 42 s per task before, 60 of 60 at 19 s now (tools/bench).
   - Linux: through the desktop's accessibility service (AT-SPI), on X11. Windows: through UI Automation, in the Deskhand window on that PC (written, not yet tried on a real Windows PC; needs the small `uiautomation` part, which the window offers to install).
