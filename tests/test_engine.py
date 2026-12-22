@@ -529,3 +529,21 @@ def test_a_model_works_on_the_windows_own_computer(chat):
     chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == c, 30)
     note = chat.ask("open_chat", id=c)["chat"]["items"][-1]
     assert note["t"] == "note" and "window on that computer was closed" in note["text"]
+
+
+def test_programs_left_running_are_reported(chat):
+    chat.ask("settings", change={"mode": "ask_never"})
+    script({"call": ["run_command", {"command": "sleep 30 & echo started"}]}, {"text": "Recording."}, {"text": "Yes, sleep is still running."})
+    chat.ask("send", id=chat.id, text="record for a while")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    assert items[-1]["t"] == "note" and "Still running from commands in this chat: sleep" in items[-1]["text"]
+    chat.ask("send", id=chat.id, text="is anything still running?")
+    chat.state("idle")
+    assert "Still running from commands" in json.dumps(seen()[-1]["messages"])          # the model is told too
+    script({"call": ["run_command", {"command": "echo quick"}]}, {"text": "Done."})
+    subprocess.run(["pkill", "-f", "sleep 30"])
+    time.sleep(.3)
+    chat.ask("send", id=chat.id, text="and now?")
+    chat.state("idle")
+    assert chat.ask("open_chat", id=chat.id)["chat"]["items"][-1]["t"] == "text"         # nothing left: no note

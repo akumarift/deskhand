@@ -50,7 +50,22 @@ def _argv(command, locked) -> list:
     return box + ["bash", "-c", command]
 
 
-def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=()) -> str:
+def still_running(groups) -> dict:
+    """Programs that commands left behind: {process group: [program names]}. A command ending in & may do that
+    on purpose (a browser), or by accident (a recorder nobody stops)."""
+    out = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            stat = (proc / "stat").read_text()
+            name, rest = stat[stat.index("(") + 1:stat.rindex(")")], stat[stat.rindex(")") + 2:].split()
+            if int(rest[2]) in groups and rest[0] != "Z":
+                out.setdefault(int(rest[2]), []).append(name)
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=(), started=None) -> str:
     if why := refusal(command, locked):
         return why
     # Output goes to a file, not a pipe, so "firefox &" does not hold us until it closes.
@@ -68,6 +83,8 @@ def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=()) -> str
                 p.wait(5)
                 break
             time.sleep(0.05)
+        if started is not None:
+            started.append(p.pid)                    # its process group: whatever it left running is found by this
         size = out.seek(0, os.SEEK_END)
         out.seek(max(0, size - 12000))
         text = out.read().decode("utf-8", "replace").strip()

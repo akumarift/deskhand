@@ -1,5 +1,9 @@
 # Changes
 
+## 0.9.1
+- When commands in a chat leave programs running (a command ending in &), the chat says which, and the model is told too. Found the hard way: a model's experiment had left six input recorders running for hours.
+- Settings written by a newer Deskhand are kept if an older one ever opens the same file.
+
 ## 0.9.0
 - Models can work on the computer the window runs on, for example your Windows PC, not only on the machine with the models. A new button under "Use the screen" switches between the two ("On: this PC"). It is off until you allow it for that machine; a panel with Stop stays on top while a model works, and Ctrl+Shift+F12 stops it.
   - Tested on Linux, where the window lent its own desktop and a model finished a task through it. Not yet tried on a real Windows PC.

@@ -44,6 +44,8 @@ class _Stored:
         return s
 
     def update(self, data: dict) -> None:
+        known = {f.name for f in fields(self)}
+        self.__dict__.setdefault("_other", {}).update({k: v for k, v in data.items() if k not in known})
         for f in fields(self):
             if f.name in data:
                 kind, val = type(getattr(self, f.name)), data[f.name]
@@ -51,7 +53,8 @@ class _Stored:
                     setattr(self, f.name, kind(val))
 
     def save(self) -> None:
-        write_private(data_dir() / self.FILE, json.dumps(asdict(self), indent=1))
+        # Settings this version does not know (written by a newer one) are kept, not dropped.
+        write_private(data_dir() / self.FILE, json.dumps({**self.__dict__.get("_other", {}), **asdict(self)}, indent=1))
 
 
 @dataclass

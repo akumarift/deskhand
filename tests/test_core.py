@@ -625,3 +625,15 @@ def test_small_panels_go_to_the_other_monitor(monkeypatch):
     assert widgets.corner_screen(Panel()) is one                       # nothing to keep away from: where it is
     Fake.screens = staticmethod(lambda: [one])
     assert widgets.corner_screen(Panel(), away_from=one) is one        # a single monitor: its corner
+
+
+def test_settings_from_a_newer_version_are_kept(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
+    (tmp_path / "engine.json").write_text(json.dumps({"mode": ASK_NEVER, "future_switch": True, "future_list": [1, 2]}))
+    s = Settings.load()
+    s.max_steps = 7
+    s.save()
+    saved = json.loads((tmp_path / "engine.json").read_text())
+    assert saved["future_switch"] is True and saved["future_list"] == [1, 2] and saved["max_steps"] == 7 and saved["mode"] == ASK_NEVER
+    assert "_other" not in saved

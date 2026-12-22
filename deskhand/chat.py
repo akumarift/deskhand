@@ -121,16 +121,29 @@ class ChatAgent(Control):
         self.files = Files(folder, cfg.locked())
         self.memory, self.guest = memory, guest
         self.helpers = {} if guest else dict(helpers or {})          # name -> model, for ask_model
+        self.started = []                                            # process groups of the commands it ran
         self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command")
                                        and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")
                                        and (n != "use_screen" or screen_client.model.vision is not False)]
 
+    def _left_behind(self):
+        """Say so when commands of this turn left programs running: the owner should not find out by accident."""
+        left = shell.still_running(set(self.started))
+        if left:
+            names = sorted({n for ns in left.values() for n in ns})
+            self.hooks.add({"t": "note", "tell": True, "text":
+                            f"Still running from commands in this chat: {', '.join(names[:8])}"
+                            + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+                            + ". If that was not meant, ask for them to be stopped."})
+
     def run(self):
         try:
             self._loop()
+            self._left_behind()
             self.hooks.state("done", "")
         except _Stopped:
             self._settle_open("Stopped by the owner.")
+            self._left_behind()
             self.hooks.state("stopped", "Stopped.")
         except (ModelError, DesktopError, OSError) as e:
             self._settle_open("Not finished.")
@@ -251,7 +264,8 @@ class ChatAgent(Control):
                 self.files.apply(*planned)
                 it["result"] = "Done."
             elif name == "run_command":
-                it["result"] = shell.run(a["command"], self._stop_flag.is_set, self.files.root, locked=self.files.locked_roots)
+                it["result"] = shell.run(a["command"], self._stop_flag.is_set, self.files.root, locked=self.files.locked_roots,
+                                         started=self.started)
             elif name == "ask_model":
                 it["result"] = self._consult(a["model"], a["question"])
             elif name == "remember":

@@ -29,6 +29,9 @@ def step(name, fn):
         note = fn(); results.append(("ok", name, note or ""))
     except Exception as e:
         results.append(("FAIL", name, f"{type(e).__name__}: {e}")); traceback.print_exc()
+        for w in list(app.topLevelWidgets()):              # a menu or dialog left open would block everything after it
+            if isinstance(w, (QMenu, QDialog)) and w.isVisible(): w.close()
+    print("%-4s %-45s %s" % results[-1], flush=True)
 
 def shot(name):
     app.processEvents(); win.grab().save(f"{OUT}/{name}.png")
@@ -78,7 +81,7 @@ def t_edit_with_allow():
     wait(lambda: win.state["name"] == "waiting", 90, "asks before the edit"); assert win.allow.isVisible() and win.skip.isVisible()
     assert open(WORK + "/gui.txt").read() == "colour: red\n"
     shot("2-asking"); QTest.mouseClick(win.allow, Qt.LeftButton)
-    wait(lambda: win.state["name"] == "idle", 90, "finishes"); assert open(WORK + "/gui.txt").read() == "colour: green\n"
+    wait(lambda: win.state["name"] == "idle", 90, "finishes"); assert open(WORK + "/gui.txt").read().strip() == "colour: green"
     return "asked, file unchanged until Allow, then changed"
 
 def t_two_chats():
@@ -101,7 +104,9 @@ def t_round_table():
         m = app.activePopupWidget()
         if not isinstance(m, QMenu): return QTimer.singleShot(150, use_menu)
         seen.extend(a.text() for a in m.actions())
-        a = next(a for a in m.actions() if a.text() == "Claude Code"); m.setActiveAction(a); QTest.keyClick(m, Qt.Key_Return)
+        a = next((a for a in m.actions() if a.text() == "Claude Code"), None)
+        if a is None: return m.close()
+        m.setActiveAction(a); QTest.keyClick(m, Qt.Key_Return)
     QTimer.singleShot(500, use_menu); QTest.mouseClick(win.team, Qt.LeftButton)
     wait(lambda: win.chat.get("partners"), 10, "partner chosen"); assert win.team.text() == "With Claude Code", win.team.text()
     assert win.warn.isVisible() and "outside your network" in win.warn.text()
@@ -115,7 +120,12 @@ def t_picture():
     fresh()
     q = QImage(320, 200, QImage.Format_RGB888); q.fill(QColor("#22aa44")); win.input.picture.emit(q); app.processEvents()
     assert win.chip.isVisible() and "320 x 200" in win.chip.text()
+    sees = next(m for m in win.models if m["label"] == "Qwen 4 uncensored")["vision"] is not False
     QTest.keyClicks(win.input, "What colour is this?"); QTest.keyClick(win.input, Qt.Key_Return)
+    if sees:                                               # the local model has its vision file: it answers itself
+        wait(lambda: win.state["name"] != "idle", 10); wait(lambda: win.state["name"] == "idle", 120)
+        assert "green" in texts()[-1].lower() and not win.chip.isVisible(), texts()
+        shot("4-picture"); return f"Qwen 4 answered '{texts()[-1][:60]}'"
     wait(lambda: win.warn.isVisible() and "cannot see pictures" in win.warn.text(), 15, "clear refusal for a model without eyes")
     assert win.input.toPlainText() == "What colour is this?" and win.chip.isVisible()
     pick(win.model, "Claude Code"); QTest.keyClick(win.input, Qt.Key_Return)
@@ -152,14 +162,19 @@ def fresh():
     wait(lambda: win.chat["id"] != old and not win.chat["items"] and win.state["name"] == "idle", 10, "a new chat opens")
 
 def t_screen_button_and_layout():
-    pick(win.model, "Qwen 4 uncensored"); wait(lambda: not win.use.isEnabled(), 5, "greyed for a model without eyes")
-    tip = win.use.toolTip(); assert "cannot see pictures" in tip, tip
-    pick(win.screen_model, "Screen: Claude Code"); wait(lambda: win.use.isEnabled(), 5, "enabled with a screen model that sees")
-    pick(win.screen_model, "Screen: same model"); wait(lambda: not win.use.isEnabled(), 5)
+    pick(win.model, "Qwen 4 uncensored")
+    blind = next(m for m in win.models if m["label"] == "Qwen 4 uncensored")["vision"] is False
+    if blind:
+        wait(lambda: not win.use.isEnabled(), 5, "greyed for a model without eyes")
+        tip = win.use.toolTip(); assert "cannot see pictures" in tip, tip
+        pick(win.screen_model, "Screen: Claude Code"); wait(lambda: win.use.isEnabled(), 5, "enabled with a screen model that sees")
+        pick(win.screen_model, "Screen: same model"); wait(lambda: not win.use.isEnabled(), 5)
+    else:
+        wait(lambda: win.use.isEnabled(), 5, "enabled for a model that sees"); assert "mouse and keyboard" in win.use.toolTip()
     wide = win.narrow; QTest.mouseClick(win.watch, Qt.LeftButton); wait(lambda: win.narrow is True, 5, "menus wrap when the live screen is open")
     full = win.mode.currentText(); fits = win.mode.fontMetrics().horizontalAdvance(full) + 40 <= win.mode.width()
     QTest.mouseClick(win.watch, Qt.LeftButton); wait(lambda: win.narrow == wide, 5); assert fits, (full, win.mode.width())
-    return f"greyed with reason, enabled with a seeing screen model; mode menu shows '{full}' in full beside the live screen"
+    return f"{'greyed with reason for a blind model' if blind else 'enabled, the model sees'}; mode menu shows '{full}' in full beside the live screen"
 
 def t_notes_and_protection():
     fresh(); kept = []
@@ -203,10 +218,10 @@ def run():
                      ("watch screen, pointer, large view", t_watch), ("Settings and Models dialogs open", t_dialogs),
                      ("Use the screen button and narrow layout", t_screen_button_and_layout), ("notes with kinds, protected files", t_notes_and_protection),
                      ("Stop button", t_stop)):
+        if os.environ.get("ONLY") and not any(w in name for w in os.environ["ONLY"].split(",")): continue
         step(name, fn)
         created.update({win.chats.item(i).data(Qt.UserRole) for i in range(win.chats.count())} - before); created.add(win.chat.get("id"))
     step("clean up", t_cleanup)
-    for r in results: print("%-4s %-45s %s" % r, flush=True)
     os._exit(0 if all(r[0] == "ok" for r in results) else 1)
 QTimer.singleShot(1500, run)
 QTimer.singleShot(900000, lambda: os._exit(2))
