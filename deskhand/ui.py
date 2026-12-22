@@ -394,7 +394,7 @@ class Main(QWidget):
         from . import hands
         need = hands.missing()
         if need:
-            if not confirm(self, "To let a model work on this computer, Deskhand needs two small extra parts here "
+            if not confirm(self, "To let a model work on this computer, Deskhand needs some small extra parts here "
                                  f"({' and '.join(need)}). Install them now? It takes a minute.", "Install"):
                 return
             self.where_btn.setEnabled(False)

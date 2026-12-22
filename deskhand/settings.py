@@ -63,6 +63,9 @@ class Settings(_Stored):
     FILE = "engine.json"
     mode: str = ASK_ALL
     commands: bool = True         # may the model propose terminal commands at all
+    elements: bool = True         # give the model the numbered list of controls where the desktop has one
+    eager: bool = True            # start on the first action while the model is still writing the next
+    pictures: str = "auto"        # auto: a screenshot only when the list is not enough; always: with every step
     image_side: int = 1600        # longest side of the screenshot sent to the model (measured: see tools/aim)
     tuned: int = 0                # which measured defaults this file has already been moved to
     max_steps: int = 60           # per message

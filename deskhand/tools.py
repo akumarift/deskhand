@@ -40,9 +40,15 @@ TOOLS = {
                   _p(model=("string", "the model's name"),
                      question=("string", "the complete question, with everything it needs to know")), ["model", "question"]),
     "forget": ("Delete one of your saved notes.", _p(number=("integer", "the number of the note")), ["number"]),
+    "plan": ("Show the owner your plan for a job of several steps as a short list, and tick steps off as you go. "
+             "Call it before you start, with done 0, and again each time a step is finished.",
+             {"steps": {"type": "array", "items": {"type": "string"}, "description": "the steps, a few words each; 2 to 8"},
+              "done": {"type": "integer", "description": "how many of the steps are finished, counted from the first"}},
+             ["steps"]),
 }
 READERS = {"list_files", "read_file", "search"}
 NOTES = {"remember", "forget"}
+FREE = {"plan"}                               # changes nothing on the computer: never asks, never fails the turn
 # Files that the system runs by itself: changing one is as good as running a command.
 STARTUP = re.compile(r"(^|/)\.(bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|xprofile|xsessionrc|"
                      r"pam_environment|inputrc|gitconfig)$|(^|/)\.config/(autostart|systemd|fish|git)(/|$)|"
@@ -105,7 +111,18 @@ def check(name, args) -> dict:
             if k in need:
                 raise ToolError(f'"{name}" needs "{k}".')
             continue
-        if spec["type"] == "integer":
+        if spec["type"] == "array":
+            if isinstance(v, str):                       # written out by a model without built-in tools
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    v = [line.lstrip("-*0123456789. ") for line in v.splitlines()]
+            if not isinstance(v, list):
+                raise ToolError(f'"{k}" must be a list.')
+            v = [" ".join(str(x).split())[:160] for x in v if str(x).strip()][:12]
+            if not v:
+                raise ToolError(f'"{k}" must not be empty.')
+        elif spec["type"] == "integer":
             try:
                 v = int(v)
             except (TypeError, ValueError):
@@ -135,6 +152,12 @@ def label(name, a) -> str:
         return f"Forget note {a.get('number', '')}"
     if name == "use_screen":
         return f"Use the screen: {a.get('task', '')}"
+    if name == "plan":
+        steps, done = a.get("steps") or [], a.get("done") or 0
+        if not isinstance(steps, list):
+            return "Plan"
+        done = max(0, min(len(steps), done if isinstance(done, int) else 0))
+        return "\n".join([f"Plan: {done} of {len(steps)} done"] + [("☑ " if i < done else "☐ ") + str(t) for i, t in enumerate(steps)])
     return name
 
 

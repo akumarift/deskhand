@@ -169,6 +169,45 @@ class RemoteDesktop:
     def type(self, text, interrupted=None):
         self._call("type", limit=180, text=text)
 
+    def controls(self):
+        """The numbered controls of the window in front on that computer, if its window can read them."""
+        return _RemoteControls(self)
+
+
+class _RemoteControls:
+    def __init__(self, desk):
+        self.d, self.dead = desk, False
+
+    def _ask(self, what, **a):
+        if self.dead:
+            return None
+        try:
+            return self.d._call("controls", limit=12, what=what, **a)
+        except DesktopError:
+            self.dead = True                         # an older window, or no list there: work from the picture
+            return None
+
+    def look(self):
+        r = self._ask("look")
+        return r if isinstance(r, dict) and "items" in r else None
+
+    def do(self, number, how, text=""):
+        r = self._ask("do", number=number, how=how, text=text)
+        return r if isinstance(r, dict) else {"ok": False, "error": "That computer did not answer."}
+
+    def front(self, title):
+        return bool(self._ask("front", title=title))
+
+    def refocus(self):
+        self._ask("refocus")
+
+    def front_title(self):
+        return self._ask("title")
+
+    def keyboard(self):
+        r = self._ask("keyboard")
+        return r if isinstance(r, dict) else None
+
 
 class Job(Hooks):
     """Connects one running agent to its chat and to every window."""

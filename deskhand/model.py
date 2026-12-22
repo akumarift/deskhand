@@ -74,6 +74,7 @@ class Client:
     def __init__(self, model: Model):
         self.model = model
         self.use_schema = True
+        self.stats = {}
         self.send_think = model.thinks is not False
         self.native_tools = model.tools is not False
 
@@ -119,6 +120,8 @@ class Client:
                     speed, exact = float(val), True
                 elif kind == "read":
                     read = val
+                elif kind == "stats":
+                    self.stats = val                 # the server's own figures for the last answer (for measuring)
                 elif kind == "call":
                     calls.append(val)
                 elif kind == "error":
@@ -160,7 +163,7 @@ class Client:
         if ollama:
             body["options"] = {"num_ctx": m.context, "num_predict": limit or max(1024, m.context // 2)}
             if schema:
-                body["options"]["temperature"] = 0.1
+                body["options"]["temperature"] = 0     # screen steps: the same screen gets the same answer
             if schema and self.use_schema:
                 body["format"] = schema
             if self.send_think:
@@ -172,7 +175,7 @@ class Client:
         if limit:
             body["max_tokens"] = limit
         if schema:
-            body["temperature"] = 0.1
+            body["temperature"] = 0
             if self.use_schema:
                 body["response_format"] = {"type": "json_schema",
                                            "json_schema": {"name": "step", "strict": True, "schema": schema}}
@@ -291,6 +294,7 @@ class Client:
                     if d.get("prompt_eval_count") and d.get("prompt_eval_duration"):
                         yield "read", (d["prompt_eval_count"], d["prompt_eval_count"] / (d["prompt_eval_duration"] / 1e9))
                 elif t.get("predicted_per_second"):                                  # llama.cpp's
+                    yield "stats", t
                     yield "speed", t["predicted_per_second"]
                     if t.get("prompt_n") and t.get("prompt_per_second"):
                         yield "read", (t["prompt_n"], t["prompt_per_second"])

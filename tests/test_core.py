@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import time
@@ -637,3 +638,257 @@ def test_settings_from_a_newer_version_are_kept(tmp_path, monkeypatch):
     saved = json.loads((tmp_path / "engine.json").read_text())
     assert saved["future_switch"] is True and saved["future_list"] == [1, 2] and saved["max_steps"] == 7 and saved["mode"] == ASK_NEVER
     assert "_other" not in saved
+
+
+# ---- numbered controls and several actions in one answer -------------------------------------------
+class Listed:
+    """Stands in for the desktop's list of controls."""
+    def __init__(self, items, title="Calc"):
+        self.items, self.title, self.did, self.gone, self.takes_text = items, title, [], set(), True
+    def look(self): return {"title": self.title, "items": [dict(i) for i in self.items], "others": ["Notes"]}
+    def do(self, number, how, text=""):
+        if number in self.gone: return {"ok": False, "error": "That control is no longer on the screen."}
+        if how == "set" and not self.takes_text: return {"ok": False, "error": "no"}
+        if how != "alive": self.did.append((how, number, text))
+        return {"ok": True}
+    def front(self, title): self.did.append(("front", title)); return title == "Notes"
+    def refocus(self): pass
+    def front_title(self): return self.title
+
+
+class ListedScreen(Screen):
+    def __init__(self, listed): super().__init__(); self.listed = listed
+    def controls(self): return self.listed
+    def capture(self):
+        self.n += 1
+        return Image.new("RGB", self.size, (self.n * 90 % 255,) * 3)       # a screen that visibly changes every time
+
+
+def controls4():
+    return Listed([{"id": 1, "kind": "button", "name": "7", "value": "", "flags": [], "box": [100, 100, 40, 20]},
+                   {"id": 2, "kind": "button", "name": "×", "value": "", "flags": [], "box": [200, 100, 40, 20]},
+                   {"id": 3, "kind": "field", "name": "Name", "value": "old", "flags": ["focused"], "box": [100, 200, 200, 20]},
+                   {"id": 4, "kind": "button", "name": "Hidden", "value": "", "flags": [], "box": None},
+                   {"id": 5, "kind": "checkbox", "name": "Agree", "value": "", "flags": ["off"], "box": [100, 300, 20, 20]}])
+
+
+def many(*actions, thought="t"):
+    return json.dumps({"thought": thought, "actions": list(actions)})
+
+
+def test_answer_shapes_with_a_list():
+    from deskhand.actions import parse_many, schema
+    acts = parse_many(many({"action": "click", "id": 2}, {"action": "fill", "id": 3, "text": ""},
+                           {"action": "click", "target": "logo", "x": 5, "y": 6}), True, True)
+    assert [a.name for a in acts] == ["click", "fill", "click"] and acts[0].args == {"id": 2} and acts[2].args["x"] == 5
+    assert acts[0].thought == "t" and acts[1].args["text"] == ""
+    assert parse_many('{"thought": "x", "action": "key", "keys": "enter"}', True, True)[0].name == "key"      # the old single form
+    with pytest.raises(BadAction):
+        parse_many(many({"action": "fill", "id": 3, "text": "x"}), True, False)       # no list on this desktop: no such action
+    s = schema(True, True, many=True)
+    assert s["properties"]["actions"]["maxItems"] == 6 and s["required"] == ["thought", "actions"]
+    shapes = [tuple(v["required"]) for v in s["properties"]["actions"]["items"]["anyOf"] if v["properties"]["action"]["enum"] == ["click"]]
+    assert ("action", "target", "id") in shapes and ("action", "target", "x", "y") in shapes
+    assert "anyOf" in schema(True)                                                    # the single-action shape still exists
+
+
+def test_listed_controls_are_clicked_in_their_middle_and_several_at_once():
+    c = controls4()
+    m = Model(many({"action": "click", "id": 1}, {"action": "click", "id": 2}, {"action": "fill", "id": 3, "text": "Ada"},
+                   {"action": "click", "id": 4}, {"action": "done", "text": "too early"}),
+              many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(c), pictures="auto")
+    assert s.did == [("click", 120, 110, "left", 1), ("click", 220, 110, "left", 1),             # exact centres
+                     ("click", 200, 210, "left", 1), ("key", "ctrl+a"), ("type", "Ada")]           # a field is filled as a person would
+    assert c.did == [("press", 4, "")]                                                             # no position known: pressed directly
+    assert len(a.steps) == 5 and o.states[-1] == ("done", "ok")                                    # "done" in the same answer did not count
+    assert '1 button "7"' in m.prompts[0] and '3 field "Name" = "old" [focused]' in m.prompts[0] and 'Other open windows: "Notes"' in m.prompts[0]
+    assert "No screenshot this turn" in m.prompts[0] and 'click on button "7"' in m.prompts[1]
+
+
+def test_a_control_that_went_away_ends_the_list_and_positions_need_a_picture():
+    c = controls4(); c.gone = {2}
+    m = Model(many({"action": "click", "id": 1}, {"action": "click", "id": 2}, {"action": "click", "id": 5}),
+              many({"action": "click", "target": "the logo", "x": 10, "y": 10}),
+              many({"action": "click", "id": 77}),
+              many({"action": "click", "target": "the logo", "x": 500, "y": 500}),
+              many({"action": "click", "target": "the logo", "x": 500, "y": 500}),
+              many({"action": "look"}),
+              many({"action": "click", "target": "Agree", "id": 1}),
+              many({"action": "window", "title": "Notes"}, {"action": "done", "text": "x"}),
+              many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(c), pictures="auto")
+    assert [d[:3] for d in s.did] == [("click", 120, 110), ("click", 19, 11), ("click", 960, 540)]   # 5 was dropped with the failed 2
+    assert "No screenshot this turn" in m.prompts[0]
+    assert "no longer on the screen" in m.prompts[1] and "The screenshot shows" in m.prompts[1]       # after a failure it gets to see
+    assert "no control number 77" in m.prompts[3] and "position without having a screenshot" in m.prompts[4]
+    assert "The screenshot shows" in m.prompts[4]                                   # a blind position is not done; it gets the picture
+    assert "The screenshot shows" in m.prompts[5]             # the screen changed and the list did not: it gets to see
+    assert "already had the screenshot" in m.prompts[6]       # so asking to look is pointless, and it is told
+    assert 'Number 1 is button "7", not "Agree". That name belongs to: 5 checkbox "Agree"' in m.prompts[7]   # name and number disagree
+    assert ("front", "Notes") in c.did and o.states[-1] == ("done", "ok")
+
+
+def test_fill_types_and_every_step_still_asks():
+    c = controls4()
+    m = Model(many({"action": "fill", "id": 3, "text": "Ada"}, {"action": "click", "id": 5}), many({"action": "done", "text": "ok"}))
+    o = Owner()
+    a, o, s = run(m, o, mode=ASK_ALL, screen=ListedScreen(c))
+    assert s.did == [("click", 200, 210, "left", 1), ("key", "ctrl+a"), ("type", "Ada"), ("click", 110, 310, "left", 1)]
+    assert sum(1 for n, _ in o.states if n == "waiting") == 2                                      # one Allow per action, as before
+    assert o.states[[n for n, _ in o.states].index("waiting")][1] == "Put “Ada” into field \"Name\""
+
+
+def test_the_same_thing_twice_without_effect_asks_for_another_way():
+    class Still(ListedScreen):
+        def capture(self): return Image.new("RGB", self.size)
+    c = controls4()
+    m = Model(*[many({"action": "click", "id": 1})] * 3, many({"action": "done", "text": "gave up"}))
+    a, o, s = run(m, screen=Still(c), pictures="auto")
+    assert "changed nothing twice" in m.prompts[3] and "changed nothing twice" not in m.prompts[1]
+
+
+def test_render_is_compact():
+    from deskhand.elements import render
+    text = render([{"id": i, "kind": "button", "name": f"b{i}", "value": "", "flags": ["focused"] if i == 1 else []} for i in range(1, 200)])
+    assert text.splitlines()[0] == '1 button "b1"' and text.splitlines()[-1] == "(and 39 more that are not listed)"
+
+
+def test_plan_is_one_list_that_ticks_off(tmp_path):
+    from deskhand.chat import ChatAgent
+    from deskhand.model import Reply
+    from deskhand.tools import check, label
+
+    class C:
+        model, native_tools = Spec("a|b", "m", "u", "ollama", label="M"), True
+        def __init__(self, *r): self.r, self.seen = list(r), []
+        def chat(self, msgs, cancelled, on_text, **k): self.seen.append(msgs); return self.r.pop(0)
+
+    class H(Hooks):
+        def __init__(self): self.items, self.changed, self.states = [], [], []
+        def add(self, it): self.items.append(it); return len(self.items) - 1
+        def change(self, i): self.changed.append(i)
+        def stream(self, text, thought): ...
+        def state(self, name, detail=""): self.states.append(name)
+
+    h = H(); h.items.append({"t": "user", "text": "tidy the folder"})
+    c = C(Reply(calls=[("1", "plan", {"steps": ["Look", "Sort", "Report"], "done": 0})]),
+          Reply(calls=[("2", "list_files", {"path": "."})]),
+          Reply(calls=[("3", "plan", {"steps": ["Look", "Sort", "Report"], "done": 2})]),
+          Reply(text="Sorted. Checked the list. Nothing failed."))
+    a = ChatAgent(h.items, tmp_path, c, c, None, Settings(mode=ASK_ALL), h)
+    a.run()
+    plans = [it for it in h.items if it.get("name") == "plan"]
+    assert len(plans) == 1 and plans[0]["label"].splitlines() == ["Plan: 2 of 3 done", "☑ Look", "☑ Sort", "☐ Report"]
+    assert "waiting" not in h.states and h.states[-1] == "done"            # a plan never asks, even in "ask before every change"
+    assert "plan tool" in c.seen[0][0]["content"] and "last resort" in c.seen[0][0]["content"]
+    assert check("plan", {"steps": "1. Look\n2. Sort"})["steps"] == ["Look", "Sort"]              # written out as text
+
+    (tmp_path / "vault").mkdir(); (tmp_path / "vault" / "key").write_text("s3cret")
+    h = H(); h.items.append({"t": "user", "text": "read it"})
+    c = C(Reply(calls=[("1", "read_file", {"path": str(tmp_path / "vault" / "key")})]), Reply(text="I may not."))
+    ChatAgent(h.items, tmp_path / "vault", c, c, None, Settings(mode=ASK_ALL, protected=[str(tmp_path / "vault")]), h).run()
+    tool = next(it for it in h.items if it["t"] == "tool")
+    assert tool["status"] == "failed" and "protected" in tool["result"] and "waiting" not in h.states   # refused without asking
+    assert label("plan", {"steps": ["a"], "done": 9}).splitlines()[0] == "Plan: 1 of 1 done"
+    with pytest.raises(Exception):
+        check("plan", {"steps": []})
+
+
+class Streaming(Model):
+    """Writes its answer a few letters at a time, as a real server does."""
+    def ask(self, system, prompt, jpeg, schema, cancelled, on_text, think=None):
+        self.prompts.append(prompt)
+        a = self.answers.pop(0)
+        self.acted_at = getattr(self, "acted_at", [])
+        for i in range(0, len(a) + 7, 7):
+            if cancelled():
+                self.cut = getattr(self, "cut", 0) + 1
+                raise Cancelled
+            on_text(a[:i])
+            self.acted_at.append((len(self.screen.did), i >= len(a)))
+        return a
+
+
+def test_acts_while_the_answer_is_still_being_written():
+    c = controls4()
+    m = Streaming(many({"action": "click", "id": 1}, {"action": "click", "id": 5}, {"action": "click", "id": 1}),
+                  many({"action": "done", "text": "ok"}))
+    s = m.screen = ListedScreen(c)
+    a, o, s = run(m, screen=s)
+    assert [d[1:3] for d in s.did] == [(120, 110), (110, 310), (120, 110)] and o.states[-1] == ("done", "ok")   # each once, in order
+    assert any(n >= 1 and not ended for n, ended in m.acted_at)                 # the first click happened before the answer ended
+
+    c = controls4(); c.gone = {5}                                               # a failure cuts the answer short
+    m = Streaming(many({"action": "click", "id": 1}, {"action": "click", "id": 5}, {"action": "click", "id": 1},
+                       {"action": "click", "id": 2}, {"action": "click", "id": 2}),
+                  many({"action": "done", "text": "ok"}))
+    s = m.screen = ListedScreen(c)
+    a, o, s = run(m, screen=s)
+    assert [d[1:3] for d in s.did] == [(120, 110)] and m.cut == 1 and o.states[-1] == ("done", "ok")
+
+    m = Streaming(many({"action": "click", "id": 1}, {"action": "click", "id": 5}), many({"action": "done", "text": "ok"}))
+    s = m.screen = ListedScreen(controls4())
+    a, o, s = run(m, screen=s, eager=False)                                     # switched off: everything after the answer
+    first = m.acted_at[:[ended for _, ended in m.acted_at].index(True) + 1]
+    assert len(s.did) == 2 and all(n == 0 for n, _ in first)
+
+
+def test_control_lists_from_another_computer():
+    from deskhand.engine import _RemoteControls
+    from deskhand.hands import Hands
+
+    class Desk:                                           # the engine's side: what it sends to the window
+        def __init__(self, hands): self.hands, self.sent = hands, []
+        def _call(self, do, limit=30, **a):
+            self.sent.append((do, a))
+            if self.hands is None: raise DesktopError("Unknown request controls.")      # an older window
+            return self.hands.do(do, a)
+
+    h = Hands.__new__(Hands); h.x = None; h._c = controls4()                            # the window's side, with a list
+    r = _RemoteControls(Desk(h))
+    assert r.look()["items"][0]["name"] == "7" and r.do(1, "press") == {"ok": True} and r.front("Notes") and r.front_title() == "Calc"
+    assert h._c.did == [("press", 1, ""), ("front", "Notes")]
+    assert h.do("controls", {"what": "do", "number": 1, "how": "delete everything"}) is None      # only the known ways
+    with pytest.raises(DesktopError):
+        h.do("run", {})
+    old = _RemoteControls(Desk(None))
+    assert old.look() is None and old.dead and old.do(1, "press")["ok"] is False        # no list there: the picture it is
+    h._c = False
+    assert _RemoteControls(Desk(h)).look() is None
+
+
+def test_keys_into_a_terminal_count_as_a_command(tmp_path, monkeypatch):
+    class Term(Listed):
+        where = {"title": "user@pc: ~", "terminal": True, "own": False}
+        def keyboard(self): return dict(self.where)
+    secret = tmp_path / "secret"
+    typing = lambda: Model(many({"action": "type", "text": "ls\n"}), many({"action": "done", "text": "ok"}))
+
+    c = Term(controls4()["items"] if False else controls4().items)
+    a, o, s = run(typing(), Owner(), mode=ASK_COMMANDS, screen=ListedScreen(c))            # "ask before commands": it asks
+    assert ("waiting", "Type “ls\n” into the terminal") in o.states and s.did == [("type", "ls\n")]
+
+    a, o, s = run(typing(), Owner(("skip",)), mode=ASK_COMMANDS, screen=ListedScreen(Term(controls4().items)))
+    assert s.did == []                                                                      # and a No is a No
+
+    a, o, s = run(typing(), Owner(), mode=ASK_NEVER, screen=ListedScreen(Term(controls4().items)))
+    assert s.did == [("type", "ls\n")] and not any(n == "waiting" for n, _ in o.states)    # "never ask" stays never ask
+
+    m = typing()
+    a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(Term(controls4().items)), commands=False)
+    assert s.did == [] and "switched commands off" in m.prompts[1]                          # commands off: not typed at all
+
+    m = Model(many({"action": "type", "text": f"cat {secret}/key\n"}), many({"action": "key", "keys": "enter"}),
+              many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(Term(controls4().items)), protected=[str(secret)])
+    assert s.did == [("key", "enter")] and "the owner has protected" in m.prompts[1]        # a protected place is refused as for commands
+
+    editor = Term(controls4().items); editor.where = {"title": "Notes", "terminal": False, "own": False}
+    a, o, s = run(typing(), Owner(), mode=ASK_COMMANDS, screen=ListedScreen(editor))
+    assert s.did == [("type", "ls\n")] and not any(n == "waiting" for n, _ in o.states)    # any other program: as before
+
+    nobody = Term(controls4().items); nobody.where = {"title": "Deskhand", "terminal": False, "own": True}
+    m = typing()
+    a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(nobody))
+    assert s.did == [] and "No program window has the keyboard" in m.prompts[1]

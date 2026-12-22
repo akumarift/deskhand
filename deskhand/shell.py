@@ -23,9 +23,10 @@ def fenced() -> bool:
     return _fence
 
 
-def refusal(command: str, locked) -> str:
-    """Without the box, the next best thing: refuse a command that names a protected place. "" = fine."""
-    if fenced():
+def refusal(command: str, locked, typed=False) -> str:
+    """Without the box, the next best thing: refuse a command that names a protected place. "" = fine.
+    `typed`: the text goes into a terminal window by keyboard, where no box applies."""
+    if fenced() and not typed:
         return ""
     home = Path.home()
     for r in locked:

@@ -32,6 +32,8 @@ Ollama, LM Studio and llama.cpp are found by themselves when they run on their u
 
 Only models that can see pictures can use the screen. The second menu lets a different model do the screen work, so a text-only model can still chat and hand over screen jobs.
 
+**How it works a program.** Where the desktop names a window's controls (most programs on Linux under X11, and on Windows), the model gets them as a numbered list and picks by number, which cannot miss; it gets a screenshot only when the list is not enough. It is told to prefer, in this order: a command, the keyboard, a listed control, and a position in a screenshot last. It may give a few actions at once and sees the screen again afterwards.
+
 **Watching.** "Watch screen" shows the machine's screen live next to the chat, with its mouse pointer and the name of the model that is using it. Double-click the picture to make it fill the window. Each answer shows how fast the model wrote it, in tokens per second.
 
 **Your own PC.** By default a model works on the screen of the machine it runs on. The button under "Use the screen" (shown when you are connected from another computer) switches to "On: this PC": then the model sees and controls the computer your Deskhand window is on, such as your Windows PC. You are asked once per machine before this is allowed. While a model works there, a small panel with Allow, Skip, Pause and Stop stays on top, and Ctrl+Shift+F12 stops it from anywhere. Terminal commands are not offered to the model in this mode, because they would run on the other machine. Screenshots of your PC go to the machine with the models.
@@ -50,7 +52,7 @@ If clicks land in the wrong place, open Models and change "Click positions". The
 | Ask before commands | goes ahead | asks | goes ahead |
 | Never ask | goes ahead | goes ahead | goes ahead |
 
-- With "Ask before commands", a model using the screen could still open a terminal and type a command there. Keep the first setting if that matters.
+- Keys a model types into a terminal window count as a command: with "Ask before commands" each one needs your Allow, with commands switched off they are refused, and text naming a protected place is not typed. Deskhand recognises the usual terminal programs by their window; an unusual one may not be recognised, so keep "Ask before every change" if that matters.
 - Outside the working folder, reading and writing ask in the first two settings.
 - **Stop** ends the work at once. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland).
 - Moving the mouse on that machine pauses work that is running without asking.

@@ -18,7 +18,7 @@ _KEYS = {"ctrl": "ctrl", "alt": "alt", "shift": "shift", "cmd": "cmd", "enter": 
 def missing() -> list:
     """The packages this needs that are not installed in this copy of Deskhand."""
     out = []
-    for name in ("mss", "pynput"):
+    for name in ("mss", "pynput") + (("uiautomation",) if sys.platform == "win32" else ()):
         try:
             __import__(name)
         except Exception:                        # ImportError, or pynput finding no display
@@ -118,10 +118,44 @@ class Hands:
             self.keys.type(line)
             time.sleep(0.01)
 
+    def _controls(self):
+        """The reader of the controls in the window in front: UI Automation on Windows, AT-SPI on Linux."""
+        if getattr(self, "_c", None) is None:
+            if sys.platform == "win32":
+                from .uia import Uia
+                self._c = Uia((self.left, self.top), tuple(self.size))
+            elif self.x:
+                from .elements import open_controls
+                self._c = open_controls(self.x) or False
+            else:
+                self._c = False
+        return self._c
+
+    def controls(self, what, number=0, how="", text="", title=""):
+        """look | do | front | refocus | title | keyboard. None where this computer gives no list."""
+        c = self._controls()
+        if not c:
+            return None
+        if what == "look":
+            return c.look()
+        if what == "do":
+            return c.do(number, how, text) if how in ("alive", "press", "set", "focus") else None
+        if what == "front":
+            return bool(c.front(title))
+        if what == "refocus":
+            return c.refocus()
+        if what == "title":
+            return c.front_title()
+        if what == "keyboard":
+            return c.keyboard()
+        return None
+
     def do(self, name, args):
         """One request from the engine. Only these names exist; anything else is refused."""
-        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type"):
+        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type", "controls"):
             raise DesktopError(f"Unknown request {name}.")
+        if name == "controls":
+            return self.controls(**args)
         if self.x and name in ("move", "click", "drag", "scroll", "press", "type"):
             return getattr(self.x, name)(**args)
         return getattr(self, name)(**args)

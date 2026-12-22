@@ -1,5 +1,19 @@
 # Changes
 
+## 0.10.0
+- Screen control works from the controls themselves where the desktop names them. The model gets a numbered list of the buttons, fields and menu items of the window in front ("14 button Save") and answers "click 14"; Deskhand clicks the exact middle. No more aiming from a picture for anything that is in the list. On a fixed set of 20 tasks run three times each with a local model: 51 of 60 passed at 42 s per task before, 60 of 60 at 19 s now (tools/bench).
+  - Linux: through the desktop's accessibility service (AT-SPI), on X11. Windows: through UI Automation, in the Deskhand window on that PC (written, not yet tried on a real Windows PC; needs the small `uiautomation` part, which the window offers to install).
+  - A screenshot is sent only when the list is not enough: a thin list, a failed step, or the model asking for one with "look". Programs without a list work from the picture as before.
+- Several actions per look: the model may give up to six actions in one answer (the four buttons of a sum), and Deskhand starts on the first while the rest is still being written. A failed action, or a new window coming to the front, drops the rest and the model looks again. "Done" only counts after it has seen the result.
+- The order of preference is spelled out to the model: commands and files first, then the keyboard, then listed controls, and positions in a picture last. The chat model is told the same about handing jobs to the screen.
+- After the same thing has changed nothing twice, the model is told to switch method and gets a screenshot.
+- Screen steps are asked with no randomness (temperature 0), so the same screen gets the same answer.
+- New actions for the screen model: fill (put text into a listed field), window (bring another open window to the front), look.
+- Plans: for a job of several steps the chat model shows a short plan first, as one list that ticks off while it works. It ends with a short report of what was done, what was checked and what failed.
+- Keys typed into a terminal window are treated as a command. With "Ask before commands" they need your Allow (they used to slip past it); with commands switched off they are refused and terminal windows are not offered to the model at all; text that names a protected place is not typed. Keys are only sent when a program window the model was offered has the keyboard, never into Deskhand's own windows. Found the hard way: during testing a model's keystrokes landed in an open terminal.
+- Every action still asks where your "When to ask" setting says so, one Allow per action, exactly as before.
+- A fixed set of 20 tasks across seven kinds of program (tools/bench), run three times per version, with the results kept in the repository.
+
 ## 0.9.1
 - When commands in a chat leave programs running (a command ending in &), the chat says which, and the model is told too. Found the hard way: a model's experiment had left six input recorders running for hours.
 - Settings written by a newer Deskhand are kept if an older one ever opens the same file.

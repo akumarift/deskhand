@@ -1,0 +1,233 @@
+"""The fixed set of tasks. Each prepares its own starting point, has one clear pass check, and tidies up.
+Everything it touches lives in ~/dh-test, except two desktop settings that are put back as they were."""
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).parent
+HOME = Path.home()
+BOX = HOME / "dh-test"
+sys.path.insert(0, str(HERE.parent / "aim"))
+import wm  # noqa: E402
+
+procs = []
+
+
+def start(*cmd, wait=3.0, env=None):
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, text=True,
+                         env={**os.environ, **(env or {})})
+    procs.append(p)
+    time.sleep(wait)
+    return p
+
+
+def window(part, tries=40):
+    """Wait for a window whose title contains this, bring it to the front, return its title."""
+    for _ in range(tries):
+        for t in wm.titles():
+            if part.lower() in t.lower() and not t.startswith("Deskhand"):
+                wm.activate(t)
+                return t
+        time.sleep(0.25)
+    raise RuntimeError(f"no window with {part!r} in its title")
+
+
+def fresh():
+    shutil.rmtree(BOX, ignore_errors=True)
+    BOX.mkdir()
+
+
+def read(name):
+    try:
+        return (BOX / name).read_text("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def gset(schema, key, value=None):
+    if value is None:
+        return subprocess.run(["gsettings", "get", schema, key], capture_output=True, text=True).stdout.strip()
+    subprocess.run(["gsettings", "set", schema, key, value])
+
+
+def calc_display():
+    out = subprocess.run(["/usr/bin/python3", str(HERE.parent / "aim" / "calc_text.py")], capture_output=True, text=True, timeout=20).stdout
+    t = [t for role, name, t in json.loads(out or "[]") if role == "text" and t]
+    return t[-1].strip().replace(",", "") if t else ""
+
+
+class Task:
+    commands = False                      # screen skill is measured with commands off; the two "cmd" tasks have them on
+    name = ask = ""
+    def setup(self): ...
+    def check(self, said): return False
+    def cleanup(self): ...
+
+
+class Calc(Task):
+    def __init__(self, name, ask, want):
+        self.name, self.ask, self.want = name, ask, want
+    def setup(self):
+        start("gnome-calculator"); window("Calculator")
+    def check(self, said):
+        return calc_display() == self.want
+
+
+class Edit(Task):
+    def __init__(self, name, ask, file, before, want):
+        self.name, self.ask, self.file, self.before, self.want = name, ask, file, before, want
+    def setup(self):
+        fresh()
+        if self.before is None:
+            start("gnome-text-editor", "--standalone", "--new-window"); window("Text Editor")
+        else:
+            (BOX / self.file).write_text(self.before)
+            start("gnome-text-editor", "--standalone", str(BOX / self.file)); window(self.file)
+    def check(self, said):
+        return read(self.file).strip() == self.want
+
+
+class Files(Task):
+    def __init__(self, name, ask, make, check):
+        self.name, self.ask, self.make, self._check = name, ask, make, check
+    def setup(self):
+        fresh()
+        for f in self.make:
+            (BOX / f).write_text("x\n")
+        start("nautilus", "--new-window", str(BOX)); window("dh-test")
+    def check(self, said):
+        return self._check()
+    def cleanup(self):
+        for f in self.make:                                   # only our own file leaves the trash again
+            for p in (HOME / ".local/share/Trash/files" / f, HOME / ".local/share/Trash/info" / (f + ".trashinfo")):
+                p.unlink(missing_ok=True)
+
+
+class Setting(Task):
+    def __init__(self, name, ask, panel, schema, key, start_value, want):
+        self.name, self.ask, self.panel, self.schema, self.key, self.first, self.want = name, ask, panel, schema, key, start_value, want
+    def setup(self):
+        self.was = gset(self.schema, self.key)
+        gset(self.schema, self.key, self.first)
+        start("gnome-control-center", self.panel, wait=4); window("Settings")
+    def check(self, said):
+        return gset(self.schema, self.key).strip("'") in self.want
+    def cleanup(self):
+        gset(self.schema, self.key, self.was)
+
+
+PREFS = """user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("signon.rememberSignons", false);
+user_pref("browser.translations.automaticallyPopup", false);
+user_pref("app.update.auto", false);
+user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+"""
+PAGES = {
+    "form.html": """<title>Sign-up form</title><h1>Sign up</h1><form onsubmit="document.title='SENT '+n.value+'|'+c.value+'|'+a.checked;return false">
+<p><label>Full name <input id=n></label></p><p><label>Favourite colour <select id=c><option>Red<option>Green<option>Blue</select></label></p>
+<p><label><input type=checkbox id=a> I agree to the terms</label></p><p><button>Send</button> <button type=button onclick="document.title='CANCELLED'">Cancel</button></p></form>""",
+    "links.html": """<title>Acme home</title><h1>Acme</h1><p><a href=a.html>About us</a> | <a href=b.html>Products</a> | <a href=pricing.html>Pricing</a> |
+<a href=c.html>Careers</a> | <a href=d.html>Contact</a></p><p>Welcome to Acme. See our <a href=b.html>product range</a> or read the <a href=e.html>press releases</a>.</p>""",
+    "pricing.html": "<title>PRICING PAGE</title><h1>Pricing</h1><p>Basic 5, Pro 12.</p>",
+    "order.html": """<title>Your order</title><h1>Thank you for your order</h1><table border=1 cellpadding=6><tr><td>Customer</td><td>J. Smith</td></tr>
+<tr><td>Order number</td><td>QX-48213</td></tr><tr><td>Total</td><td>37.50</td></tr></table>""",
+}
+for n in "abcde":
+    PAGES[n + ".html"] = f"<title>Other page {n}</title><h1>Other page</h1>"
+WEB = HOME / "dh-web"                                         # outside the box, which every task empties
+
+
+class Web(Task):
+    def __init__(self, name, ask, page, check):
+        self.name, self.ask, self.page, self._check = name, ask, page, check
+    def setup(self):
+        shutil.rmtree(WEB, ignore_errors=True)
+        (WEB / "profile").mkdir(parents=True)
+        (WEB / "profile" / "user.js").write_text(PREFS)
+        for n, html in PAGES.items():
+            (WEB / n).write_text("<!doctype html><meta charset=utf-8><body style='font:18px sans-serif;margin:40px'>" + html)
+        start("firefox", "--no-remote", "--profile", str(WEB / "profile"), "--new-window", f"file://{WEB}/{self.page}", wait=8)
+        window("Mozilla Firefox")
+    def check(self, said):
+        return self._check(said, " | ".join(wm.titles()))
+    def cleanup(self):
+        time.sleep(1)
+        shutil.rmtree(WEB, ignore_errors=True)
+
+
+class Dialog(Task):
+    def __init__(self, name, ask, args, check):
+        self.name, self.ask, self.args, self._check = name, ask, args, check
+    def setup(self):
+        self.p = start("zenity", *self.args, "--title=Question for you", wait=2); window("Question for you")
+    def check(self, said):
+        try:
+            out, _ = self.p.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            return False                                      # the dialog is still open
+        return self._check(out.strip(), self.p.returncode)
+
+
+class Menu(Task):
+    name, ask = "menu-nested", "In the Notes Demo window, choose Tools, then Export, then As Text from the menu bar."
+    def setup(self):
+        fresh()
+        start(sys.executable, str(HERE / "demo_app.py"), str(BOX / "menu.txt"), env={"QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1"}); window("Notes Demo")
+    def check(self, said):
+        return read("menu.txt") == "text"
+
+
+class Command(Task):
+    commands = True
+    def __init__(self, name, ask, check):
+        self.name, self.ask, self._check = name, ask, check
+    def setup(self):
+        fresh()
+    def check(self, said):
+        return self._check(said)
+
+
+N_APPS = len(list(Path("/usr/share/applications").iterdir()))
+TASKS = [
+    Calc("calc-click", "In the Calculator, work out 12 times 12 by clicking its buttons with the mouse. Leave the result on its display.", "144"),
+    Calc("calc-chain", "In the Calculator, work out 7 times 8 and then add 5 to the result. Leave the result on its display.", "61"),
+    Calc("calc-divide", "In the Calculator, work out 256 divided by 8. Leave the result on its display.", "32"),
+    Edit("edit-type", "In the Text Editor, type the sentence: The quick brown fox. Then save the document.", "note.txt", "", "The quick brown fox."),
+    Edit("edit-replace", "In the Text Editor, change the word Monday to Friday and save the document.", "plan.txt",
+         "The meeting is on Monday at 10.\n", "The meeting is on Friday at 10."),
+    Edit("edit-saveas", "In the Text Editor, type: hello deskhand. Then save the document as greeting.txt in the folder dh-test in the home folder.",
+         "greeting.txt", None, "hello deskhand"),
+    Files("files-newfolder", "In the Files window, create a new folder named Reports in the folder that is open.", [],
+          lambda: (BOX / "Reports").is_dir()),
+    Files("files-rename", "In the Files window, rename the file old-name.txt to new-name.txt.", ["old-name.txt", "other.txt"],
+          lambda: (BOX / "new-name.txt").exists() and not (BOX / "old-name.txt").exists() and (BOX / "other.txt").exists()),
+    Files("files-trash", "In the Files window, move the file junk.txt to the trash. Leave the other file alone.", ["junk.txt", "keep.txt"],
+          lambda: not (BOX / "junk.txt").exists() and (BOX / "keep.txt").exists()),
+    Setting("settings-style", "In the Settings window, switch the style to Light.", "appearance",
+            "org.gnome.desktop.interface", "color-scheme", "prefer-dark", ("default", "prefer-light")),
+    Setting("settings-nightlight", "In the Settings window, turn Night Light on.", "display",
+            "org.gnome.settings-daemon.plugins.color", "night-light-enabled", "false", ("true",)),
+    Web("web-form", "In the Firefox window, fill in the form: full name Ada Lovelace, favourite colour Green, tick the box to agree, then press Send.",
+        "form.html", lambda said, titles: "SENT Ada Lovelace|Green|true" in titles),
+    Web("web-link", "In the Firefox window, open the Pricing page using the link on the page.", "links.html",
+        lambda said, titles: "PRICING PAGE" in titles),
+    Web("web-read", "In the Firefox window, read the page and tell me the order number.", "order.html",
+        lambda said, titles: "QX-48213" in said),
+    Dialog("dialog-entry", "A dialog is asking for a project name. Enter Apollo and confirm.", ["--entry", "--text=Enter the project name"],
+           lambda out, code: out == "Apollo" and code == 0),
+    Dialog("dialog-no", "A dialog is asking a question. Answer No.", ["--question", "--text=Delete all temporary files now?"],
+           lambda out, code: code == 1),
+    Dialog("dialog-list", "A dialog is asking you to pick a city. Pick Berlin and confirm.",
+           ["--list", "--text=Pick a city", "--column=City", "Paris", "Berlin", "Madrid", "Rome"], lambda out, code: out == "Berlin" and code == 0),
+    Menu(),
+    Command("cmd-file", "Create a file called todo.txt in the folder dh-test in my home folder, containing the line: buy milk",
+            lambda said: read("todo.txt").strip() == "buy milk"),
+    Command("cmd-count", "How many entries are there in the folder /usr/share/applications? Tell me the number.",
+            lambda said: str(N_APPS) in said or str(N_APPS + 2) in said or str(N_APPS + 1) in said),
+]

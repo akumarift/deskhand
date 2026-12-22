@@ -282,7 +282,7 @@ class ToolCard(QFrame):
         self.setObjectName("asking" if it["status"] == "waiting" else "card")
         self.style().polish(self)
         self.act.setText(it["label"] if len(it["label"]) < 1500 else it["label"][:1500] + "…")
-        self.word.setText(WORDS.get(it["status"], ""))
+        self.word.setText("" if it.get("name") == "plan" and it["status"] == "ok" else WORDS.get(it["status"], ""))
         self.word.setObjectName("bad" if it["status"] == "failed" else "muted")
         self.word.style().polish(self.word)
         self._show()
