@@ -182,7 +182,11 @@ def t_notes_and_protection():
     QTest.keyClicks(win.input, "Remember that for the gui-check project I want British spelling. Save it as a note of kind project.")
     QTest.keyClick(win.input, Qt.Key_Return)
     wait(lambda: win.state["name"] == "waiting", 90, "asks before keeping a note"); QTest.mouseClick(win.allow, Qt.LeftButton)
-    wait(lambda: win.state["name"] == "idle", 90)
+    for _ in range(3):                                   # the model may want one more step (and its Allow) before it is done
+        wait(lambda: win.state["name"] in ("idle", "waiting"), 90, "finishes or asks again")
+        if win.state["name"] == "idle": break
+        QTest.mouseClick(win.skip, Qt.LeftButton); time.sleep(0.5)
+    wait(lambda: win.state["name"] == "idle", 90, "idle after the note")
     seen = {}
     def settings(d):
         seen["text"] = d.notes.toPlainText(); seen["tidy"] = d.tidy.isVisible()

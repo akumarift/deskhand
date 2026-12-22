@@ -64,6 +64,9 @@ class Settings(_Stored):
     mode: str = ASK_ALL
     commands: bool = True         # may the model propose terminal commands at all
     elements: bool = True         # give the model the numbered list of controls where the desktop has one
+    timing: bool = False          # end each screen job's report with its seconds and steps
+    show: bool = True             # glide the real pointer to each control before pressing it, so the owner can watch
+    trading: list = field(default_factory=list)   # more window-title words that mark a trading program (see guard.py)
     eager: bool = True            # start on the first action while the model is still writing the next
     pictures: str = "auto"        # auto: a screenshot only when the list is not enough; always: with every step
     image_side: int = 1600        # longest side of the screenshot sent to the model (measured: see tools/aim)
@@ -100,6 +103,8 @@ class ViewerSettings(_Stored):
     machines: list = field(default_factory=list)  # [{"name", "host", "user", "port", "key"}]
     last: str = ""
     hands: list = field(default_factory=list)     # machines whose models may work on THIS computer's screen
+    hand_commands: list = field(default_factory=list)     # machines whose models may also run commands HERE
+    hand_commands_no: list = field(default_factory=list)  # machines for which the owner said no to that
     panel_other_screen: bool = False              # put the small panels on a second monitor instead of the one in use
 
 

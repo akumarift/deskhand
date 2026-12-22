@@ -26,6 +26,67 @@ def missing() -> list:
     return out
 
 
+BROWSERS = ("chrome", "msedge", "brave", "chromium", "vivaldi", "opera", "firefox")
+
+
+def protected_here() -> list:
+    """Places on this computer that no command from a model may name: keys, saved passwords, the owner's own
+    browser profiles (a model browses in Deskhand's separate profile), and Deskhand's own settings."""
+    import os
+    from pathlib import Path
+    from .settings import data_dir
+    home = Path.home()
+    out = [home / ".ssh", home / ".gnupg", home / ".aws", home / ".kube", home / ".docker", data_dir()]
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA", home / "AppData/Local"))
+        roam = Path(os.environ.get("APPDATA", home / "AppData/Roaming"))
+        out += [local / "Google/Chrome/User Data", local / "Microsoft/Edge/User Data",
+                local / "BraveSoftware/Brave-Browser/User Data", roam / "Mozilla/Firefox/Profiles",
+                roam / "Microsoft/Credentials", local / "Microsoft/Credentials", roam / "Microsoft/Protect",
+                local / "Microsoft/Vault"]
+    elif sys.platform == "darwin":
+        out += [home / "Library/Keychains", home / "Library/Application Support/Google/Chrome",
+                home / "Library/Application Support/Firefox/Profiles"]
+    else:
+        out += [home / ".config/google-chrome", home / ".config/chromium", home / ".mozilla", home / "snap/firefox",
+                home / ".local/share/keyrings", home / ".password-store"]
+    return out
+
+
+def browser_folder():
+    """Deskhand's own browser profile on this computer: never the owner's."""
+    from .settings import data_dir
+    return data_dir().parent / "browser-for-deskhand"       # beside Deskhand's own folder, which is protected
+
+
+def command_refusal(command, places=None, home=None, own=None) -> str:
+    """Why a command from a model is not run here ("" = fine): it names a protected place, or it starts a
+    browser on the owner's own profile. Words are compared without regard to case or the kind of slash. This
+    stops the plain cases; it is no fence against a model that hides a path, which is why every command is
+    shown and, in the asking modes, needs the owner's Allow."""
+    import re
+    from pathlib import Path
+    home = Path(home) if home else Path.home()
+
+    def flat(s):
+        return str(s).replace("\\", "/").lower()
+    text = flat(command)
+    for p in (protected_here() if places is None else places):
+        names = {flat(p)}
+        if flat(p).startswith(flat(home).rstrip("/") + "/"):
+            names.add(flat(p)[len(flat(home).rstrip("/")) + 1:])       # also ~\.ssh, $HOME\.ssh, "cd; type .ssh\…"
+        if any(n and n in text for n in names):
+            return (f"Not run: this command names {p}, which is protected on this computer. You may not read or "
+                    "change it. Do not look for another way in. Say so if the task needs it.")
+    if re.search(r"(?<![\w-])(%s)(\.exe)?(?![\w-])" % "|".join(BROWSERS), text) or "google-chrome" in text:
+        folder = str(own or browser_folder())
+        if flat(folder) not in text:
+            return ("Not run: a browser may only be started in Deskhand's own profile, never the owner's. Start it "
+                    f'with the profile folder {folder} (Chrome, Edge, Brave: the argument --user-data-dir="{folder}"; '
+                    "Firefox: -profile and that folder).")
+    return ""
+
+
 def unicode_keys(text):
     """Text as the keys to send on Windows: ("vk", code) for Enter and Tab, ("u", unit) for every UTF-16 unit."""
     out = []
@@ -92,8 +153,32 @@ class Hands:
             m = next((m for m in mons if m["left"] == 0 and m["top"] == 0), mons[0])     # the main monitor
         self.left, self.top, self.size = m["left"], m["top"], (m["width"], m["height"])
 
+    commands = False        # set by the window once the owner has allowed commands on this computer
+
     def info(self):
-        return {"size": list(self.size), "left": self.left, "top": self.top, "os": OS}
+        return {"size": list(self.size), "left": self.left, "top": self.top, "os": OS, "commands": bool(self.commands),
+                "shell": "PowerShell" if sys.platform == "win32" else "bash", "browser": str(browser_folder())}
+
+    def run(self, command, limit=120):
+        """One command from a model, on this computer: PowerShell on Windows, bash elsewhere. Only after the
+        owner allowed commands here; the engine has already asked for this one where the mode says so."""
+        import subprocess
+        if not self.commands:
+            raise DesktopError("The owner has not allowed commands on that computer.")
+        command = str(command)
+        if why := command_refusal(command):
+            return why
+        if sys.platform != "win32":
+            from . import shell
+            return shell.run(command, lambda: False, limit=limit, locked=[p for p in protected_here() if p.exists()])
+        try:
+            p = subprocess.run(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=limit,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            return f"Stopped after {limit:g} seconds."
+        text = (p.stdout + p.stderr).decode("utf-8", "replace").strip()[-12000:]
+        return f"Exit code {p.returncode}.\n{text or '(no output)'}"
 
     def capture(self, side=0, quality=88):
         from PIL import Image
@@ -209,8 +294,10 @@ class Hands:
 
     def do(self, name, args):
         """One request from the engine. Only these names exist; anything else is refused."""
-        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type", "controls"):
+        if name not in ("info", "capture", "position", "move", "click", "drag", "scroll", "press", "type", "controls", "run"):
             raise DesktopError(f"Unknown request {name}.")
+        if name == "run":
+            return self.run(str(args.get("command", "")))
         if name == "controls":
             return self.controls(**args)
         if self.x and name in ("move", "click", "drag", "scroll", "press", "type"):

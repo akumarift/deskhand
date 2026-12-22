@@ -769,14 +769,14 @@ def test_a_control_that_went_away_ends_the_list_and_positions_need_a_picture():
               many({"action": "window", "title": "Notes"}, {"action": "done", "text": "x"}),
               many({"action": "done", "text": "ok"}))
     a, o, s = run(m, screen=ListedScreen(c), pictures="auto")
-    assert [d[:3] for d in s.did] == [("click", 120, 110), ("click", 19, 11), ("click", 960, 540)]   # 5 was dropped with the failed 2
+    assert [d[:3] for d in s.did] == [("click", 120, 110), ("click", 19, 11), ("click", 960, 540), ("click", 110, 310)]   # 5 was dropped with the failed 2
     assert "No screenshot this turn" in m.prompts[0]
     assert "no longer on the screen" in m.prompts[1] and "The screenshot shows" in m.prompts[1]       # after a failure it gets to see
     assert "no control number 77" in m.prompts[3] and "position without having a screenshot" in m.prompts[4]
     assert "The screenshot shows" in m.prompts[4]                                   # a blind position is not done; it gets the picture
     assert "The screenshot shows" in m.prompts[5]             # the screen changed and the list did not: it gets to see
     assert "already had the screenshot" in m.prompts[6]       # so asking to look is pointless, and it is told
-    assert 'Number 1 is button "7", not "Agree". That name belongs to: 5 checkbox "Agree"' in m.prompts[7]   # name and number disagree
+    assert 'click on checkbox "Agree"' in m.prompts[7]        # name and number disagree: one control has that name, so the name wins
     assert ("front", "Notes") in c.did and o.states[-1] == ("done", "ok")
 
 
@@ -963,3 +963,83 @@ def test_keys_into_a_terminal_count_as_a_command(tmp_path, monkeypatch):
     m = typing()
     a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(nobody))
     assert s.did == [] and "No program window has the keyboard" in m.prompts[1]
+
+
+# ---- commands on the computer whose screen it is; show me; trading -----------------------------------
+def test_commands_run_on_the_other_computer_only_once_its_owner_allowed_them():
+    from deskhand.hands import Hands, command_refusal
+
+    class Pc(ListedScreen):
+        os, shell, browser = "Windows", "PowerShell", r"C:\Users\k\AppData\Roaming\deskhand\browser"
+        def run(self, command): self.did.append(("run", command)); self.listed.title = "Calculator"; return "Exit code 0.\n(no output)"
+    c = Listed(controls4().items, "Notes")
+    m = Model(many({"action": "run_command", "command": "Start-Process calc"}, {"action": "click", "id": 1}),
+              many({"action": "done", "text": "ok"}))
+    systems, ask = [], m.ask
+    m.ask = lambda system, *a, **k: (systems.append(system), ask(system, *a, **k))[1]
+    o = Owner()
+    a, o, s = run(m, o, mode=ASK_COMMANDS, screen=Pc(c))
+    assert s.did == [("run", "Start-Process calc")]                       # the click after it waits for the new list
+    assert any(st == ("waiting", "Run: Start-Process calc") or (st[0] == "waiting" and "Start-Process calc" in st[1]) for st in o.states)
+    assert "PowerShell" in systems[0] and "Start-Process" in systems[0] and "never by typing into the Start menu" in systems[0]
+    assert 'A new window opened and is in front: "Calculator"' in m.prompts[1]
+
+    Pc.shell = ""                                                         # not allowed there: no commands at all
+    m = Model(many({"action": "run_command", "command": "Start-Process calc"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=Pc(Listed(controls4().items)))
+    assert s.did == [] and "could not be used" in m.prompts[1]
+
+    h = Hands.__new__(Hands); h.x = None
+    with pytest.raises(DesktopError):
+        h.do("run", {"command": "echo hi"})                               # the window refuses too, whatever the engine sends
+    k = dict(places=[r"C:\Users\k\.ssh", r"C:\Users\k\AppData\Local\Google\Chrome\User Data"], home=r"C:\Users\k",
+             own=r"C:\Users\k\AppData\Roaming\deskhand\browser")
+    assert command_refusal("Get-Content C:/USERS/k/.ssh/id_rsa", **k) and command_refusal(r"type ~\.ssh\id", **k)
+    assert command_refusal("Start-Process chrome 'https://example.org'", **k)             # the owner's own profile
+    assert not command_refusal("Start-Process chrome '--user-data-dir=\"C:\\Users\\k\\AppData\\Roaming\\deskhand\\browser\"','https://example.org'", **k)
+    assert not command_refusal("Start-Process calc", **k) and not command_refusal("Start-Process ms-settings:display", **k)
+
+
+def test_show_me_glides_the_pointer_to_the_control():
+    class Moves(ListedScreen):
+        def move(self, x, y): self.did.append(("move", x, y)); self.mouse = (x, y)
+    click = lambda: Model(many({"action": "click", "id": 1}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(click(), screen=Moves(controls4()))
+    moves = [d for d in s.did if d[0] == "move"]
+    assert len(moves) == 5 and moves[-1][1:] == (120, 110) and s.did[-1][0] == "click"
+    a, o, s = run(click(), screen=Moves(controls4()), show=False)
+    assert [d[0] for d in s.did] == ["click"]
+
+
+def test_trading_windows_are_read_only_whatever_the_mode():
+    from deskhand import guard
+    items = [{"id": 1, "kind": "button", "name": "Buy", "value": "", "flags": [], "box": [100, 100, 40, 20]},
+             {"id": 2, "kind": "tab", "name": "Positions", "value": "", "flags": [], "box": [200, 100, 80, 20]},
+             {"id": 3, "kind": "field", "name": "Symbol search", "value": "", "flags": ["focused"], "box": [300, 100, 80, 20]},
+             {"id": 4, "kind": "field", "name": "Quantity", "value": "", "flags": [], "box": [400, 100, 80, 20]}]
+    view = {"title": "BTCUSD 97,000 — TradingView", "items": items, "others": []}
+    no = lambda name, **a: bool(guard.refuse(name, a, view))
+    assert no("click", id=1) and not no("click", id=2) and no("fill", id=4, text="1") and not no("fill", id=3, text="ETH")
+    assert no("click", x=110, y=110, target="chart") and not no("click", x=900, y=600, target="chart")     # by position: what is there counts
+    assert no("click", x=900, y=600, target="Sell button") and no("drag", x=1, y=1, x2=2, y2=2) and no("right_click", x=900, y=600)
+    assert no("key", keys="enter") is False and no("key", keys="shift+b") and not no("key", keys="down") and not no("type", text="ETH")
+    items[2]["flags"] = []
+    assert no("type", text="1") and no("key", keys="enter")               # no calm field has the keyboard
+    assert no("click", x=5, y=5) is False and bool(guard.refuse("click", {"x": 5, "y": 5}, {"title": "MetaTrader 5", "items": []}))
+    assert not guard.refuse("click", {"id": 1}, {"title": "Shop — Firefox", "items": items})      # elsewhere "Buy" is a button like any other
+    assert guard.refuse("click", {"id": 1}, {"title": "My Broker", "items": items}, extra=["my broker"])
+
+    c = Listed(items, "Binance Spot")
+    m = Model(many({"action": "click", "id": 1}), many({"action": "done", "text": "refused"}))
+    o = Owner()
+    a, o, s = run(m, o, mode=ASK_ALL, screen=ListedScreen(c))
+    assert s.did == [] and c.did == [] and "Refused: this is a trading program" in m.prompts[1]
+    assert not any(st[0] == "waiting" and "Buy" in st[1] for st in o.states)                     # and the owner is not even asked
+
+
+def test_a_unique_name_wins_over_a_wrong_number():
+    c = controls4()
+    names = [i["name"] for i in c.items]
+    m = Model(many({"action": "click", "target": names[1], "id": 1}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(c))
+    assert a.steps[0].action.args["id"] == c.items[1]["id"] and names[1] in a.steps[0].action.args["target"]

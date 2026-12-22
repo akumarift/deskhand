@@ -124,6 +124,9 @@ class RemoteDesktop:
         info = self._call("info", limit=20)
         self.size, self.left, self.top = tuple(info["size"]), info["left"], info["top"]
         self.os = str(info.get("os") or "Windows")
+        # commands on that computer: only if its owner allowed them in its window (see hands.run)
+        self.shell = str(info.get("shell") or "") if info.get("commands") else ""
+        self.browser = str(info.get("browser") or "")
 
     def _call(self, do, limit=30, **a):
         n, box = next(self._n), [threading.Event(), None]
@@ -168,6 +171,9 @@ class RemoteDesktop:
 
     def type(self, text, interrupted=None):
         self._call("type", limit=180, text=text)
+
+    def run(self, command):
+        return str(self._call("run", limit=140, command=command))
 
     def controls(self):
         """The numbered controls of the window in front on that computer, if its window can read them."""

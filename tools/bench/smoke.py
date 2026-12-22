@@ -6,7 +6,8 @@ from deskhand.desktop import open_desktop
 from deskhand.library import Library
 from deskhand.model import Client
 from deskhand.settings import ASK_NEVER, Settings
-cfg = Settings.load(); cfg.mode, cfg.max_steps = ASK_NEVER, 20      # in memory only: nothing is saved
+cfg = Settings.load(); cfg.save = lambda: None      # nothing set here may ever reach the owner's settings file
+cfg.mode, cfg.max_steps = ASK_NEVER, 20      # in memory only: nothing is saved
 task = sys.argv[1]
 for k, v in (a.split("=", 1) for a in sys.argv[2:]): setattr(cfg, k, json.loads(v))
 lib = Library(cfg); lib.refresh(); model = lib.get(os.environ.get("MODEL", "http://127.0.0.1:8082|slot-b"))

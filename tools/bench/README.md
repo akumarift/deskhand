@@ -21,6 +21,10 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | the same with a strict name check (dropped) | 51 of 60 (85%) | 15 of 20 | 25.0 | 7.8 | 6.3 | 81 |
 | 0.10.0, third cut | 56 of 60 (93%) | 18 of 20 | 21.8 | 6.8 | 4.8 | 81 |
 | 0.10.0 as released | 60 of 60 (100%) | 20 of 20 | 19.2 | 5.8 | 4.5 | 81 |
+| 0.10.0 with the desktop's accessibility switch left on (the browser lists its page) | 59 of 60 (98%) | 19 of 20 | 13.1 | 5.0 | 3.5 | 80 |
+| 0.10.1 | 59 of 60 (98%) | 19 of 20 | 14.9 | 5.4 | 3.6 | 79 |
+| 0.10.2, first cut | 58 of 60 (97%) | 18 of 20 | 14.4 | 5.0 | 3.2 | 80 |
+| 0.10.2 as released | 60 of 60 (100%) | 20 of 20 | 13.3 | 4.6 | 3.3 | 80 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed
@@ -34,6 +38,16 @@ What was learned on the way, each from a failed run:
   open: the three browser tasks above were done from screenshots.
 - Stray keys reached an open terminal. Keys into a terminal are now treated as a command (see the changelog).
 
-One slow run remains in each of settings-style, dialog-entry and files-newfolder (the task was done, but the
-model went on looking for proof until the step limit). Not yet measured separately: screenshot with every step
-against only when needed, acting while the answer is written against after, and picture-only work.
+Learned after 0.10.0:
+- With the accessibility switch on from the start of the session the browser form went from about 48 s to 17 s.
+- Deskhand looked at the screen before a slow program (one that had only just opened) had reacted, and the model did
+  the same thing again. It now waits up to two seconds for a reaction to begin after a click or typing.
+- The model sometimes gave the right kind of button with the wrong number (the list is not in screen order) and
+  pressed 2, 0, 3 for 256. It is now told to write the control's name first, and where exactly one control has
+  the name it wrote, the name wins over the number. Calculator and replace tasks: 18 of 18 afterwards.
+- A job that keeps returning to the same screen is told so and then stopped. The slow runs of 0.10.0 are gone;
+  the slowest run of 0.10.2 was 38 s.
+
+Not yet measured separately: screenshot with every step against only when needed, acting while the answer is written
+against after, picture-only work, and the pointer glide (on in 0.10.2, about 0.15 s per click). The Windows task set
+is in windows.md; nothing has been measured there.

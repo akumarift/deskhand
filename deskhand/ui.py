@@ -420,6 +420,22 @@ class Main(QWidget):
                 return
             self.cfg.hands = self.cfg.hands + [self.where]
             self.cfg.save()
+        if self.where not in self.cfg.hand_commands + self.cfg.hand_commands_no:
+            from . import hands as h
+            shell = "PowerShell" if sys.platform == "win32" else "the terminal's shell"
+            yes = confirm(self, f"Also let models on {self.where} run commands on this computer ({shell})?\n\n"
+                                "That is how they open programs, settings pages and files directly instead of typing "
+                                "into the Start menu. A command can do anything you could do in a terminal. Each one is "
+                                "shown in the panel first, and needs your Allow under \"Ask before every change\" and "
+                                "\"Ask before commands\". Commands that name your keys, saved passwords or your own "
+                                "browser profiles are refused; a model browses in a separate Deskhand profile.\n\n"
+                                "If you say No, they use only the mouse and keyboard here. To change the answer later, "
+                                "edit hand_commands in viewer.json.", "Allow commands")
+            which = "hand_commands" if yes else "hand_commands_no"
+            setattr(self.cfg, which, getattr(self.cfg, which) + [self.where])
+            self.cfg.save()
+        if self.hands is not None:
+            self.hands.commands = self.where in self.cfg.hand_commands
         self.here = True
         self._sync()
 
@@ -437,6 +453,7 @@ class Main(QWidget):
                 if self.hands is None:
                     from . import hands
                     self.hands = hands.Hands()
+                    self.hands.commands = self.where in self.cfg.hand_commands
                     try:                             # the way to stop it from anywhere on this computer
                         from pynput.keyboard import GlobalHotKeys
                         self.hotkey = GlobalHotKeys({"<ctrl>+<shift>+<f12>": lambda: self.post.call.emit(

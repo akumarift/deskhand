@@ -62,11 +62,25 @@ class Uia:
                 title = w.Name or ""
                 if not title or w.IsOffscreen or w.ClassName in ("Shell_TrayWnd", "Progman", "WorkerW"):
                     continue
+                # A window on another monitor is the owner's business: never listed, switched to or typed into.
+                # When such a window has the keyboard it counts like one of our own: keys are held back.
                 out.append({"c": w, "title": title, "active": w.NativeWindowHandle == handle,
-                            "own": title.startswith("Deskhand") or "Deskhand" in (w.ClassName or "")})
+                            "own": title.startswith("Deskhand") or "Deskhand" in (w.ClassName or "")
+                            or not self._on_screen(w)})
             except Exception:
                 continue
         return out
+
+    def _on_screen(self, w):
+        """Is the middle of this window on the screen that is being worked on?"""
+        if not self.size:
+            return True
+        try:
+            r = w.BoundingRectangle
+            cx, cy = (r.left + r.right) / 2 - self.offset[0], (r.top + r.bottom) / 2 - self.offset[1]
+            return 0 <= cx < self.size[0] and 0 <= cy < self.size[1]
+        except Exception:
+            return True
 
     def _item(self, c, kind, inside):
         name = " ".join((c.Name or "").split())
@@ -245,7 +259,7 @@ class Uia:
             w = w.GetTopLevelControl() or w
             title, cls = w.Name or "", w.ClassName or ""
             return {"title": title, "terminal": bool(TERMINAL.search(cls) or TERMINAL_TITLE.search(title)),
-                    "own": title.startswith("Deskhand")}
+                    "own": title.startswith("Deskhand") or not self._on_screen(w)}
         r = self._run(get)
         return r if isinstance(r, dict) and "terminal" in r else None
 

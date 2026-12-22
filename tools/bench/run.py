@@ -22,7 +22,8 @@ rest = sys.argv[3:]
 repeats = int(rest.pop(0)) if rest and rest[0].isdigit() else 3
 opts = dict(a.split("=", 1) for a in rest)
 only = set(opts.pop("only", "").split(",")) - {""}
-cfg = Settings.load(); cfg.mode, cfg.max_steps = ASK_NEVER, 25
+cfg = Settings.load(); cfg.save = lambda: None      # nothing set here may ever reach the owner's settings file
+cfg.mode, cfg.max_steps = ASK_NEVER, 25
 for k, v in opts.items(): setattr(cfg, k, json.loads(v))
 lib = Library(cfg); lib.refresh(); model = lib.get(os.environ.get("MODEL", "http://127.0.0.1:8082|slot-b"))
 desk = open_desktop()

@@ -118,7 +118,7 @@ def describe(commands: bool, listed: bool = False) -> str:
         props, help_ = spec(listed)[name]
         if listed and name in BY_NUMBER:
             out.append(f'- {name} (target, id): {help_.split(";")[0].replace("at x,y", "the listed control with this number")}; '
-                       'target repeats its name from the list')
+                       'target is the NAME of that control exactly as the list has it ("Save", "5", "÷"), not its kind')
             out.append(f'- {name} ({", ".join(props)}): the same at a position in the screenshot, for things that are not in the list')
             continue
         out.append(f'- {name}{" (" + ", ".join(props) + ")" if props else ""}: {help_}')

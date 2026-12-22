@@ -1,5 +1,17 @@
 # Changes
 
+## 0.10.2
+From the owner's feedback on 0.10.1 on Windows: open things by command, let me watch it work, never trade.
+- Commands on the computer whose screen is used ("On: this PC"): the screen model can run PowerShell there (bash on Linux and macOS), so it opens programs, Settings pages (`ms-settings:`), files and VS Code directly instead of typing into the Start menu. Off until you allow it on that PC: the window asks once, separately from screen control. Every command is shown in the panel first and needs your Allow under "Ask before every change" and "Ask before commands", as on the Linux machine. Not yet tried on Windows.
+  - On that PC, commands that name your keys, saved passwords, your own browser profiles or Deskhand's settings are refused. This catches the plain cases, not a hidden path; it is no fence.
+  - A browser is only started in Deskhand's own profile folder; a command that would start one on your profile is refused. (A DevTools connection to that browser is not built yet: the page is read through the accessibility list.)
+  - After a command that opens a program, the new window is brought to the front and the model is told its name.
+- Show me: before a control is pressed, the real pointer glides to it (about 150 ms), so you can watch what happens. `show` in engine.json switches it off.
+- Trading programs and pages are read-only. In a window whose title names a broker, exchange or wallet (a built-in list, plus your own words in `trading` in engine.json) Deskhand refuses to press anything named like an order or money control (Buy, Sell, Place, Confirm, Cancel, Withdraw…), to fill amount or price fields, to drag, right-click or double-click, and to press keys other than arrows, Tab and Esc; text goes only into a focused search field. Refused in Deskhand itself, in every permission mode, and you are not asked. It judges screen actions; it cannot judge a command that talks to a broker directly, so the models are also told the rule.
+- Windows: windows on another monitor are never listed, switched to or typed into. If one of them has the keyboard, the model's window is brought forward before keys are sent.
+- After a command the model always reads the result before its next action.
+- A screen job handed over by the chat model reports its seconds and steps; `timing` in engine.json adds the same to direct screen jobs. A Windows task set is in tools/bench/windows.md (nothing measured there yet).
+
 ## 0.10.1
 From the first test of 0.10.0 on a Windows PC with a second monitor, and from the slow runs of the task set.
 - The step panel (Allow, Skip, Pause, Stop) stays on the screen that is being worked on, in its bottom corner, greyed out of the model's screenshots. 0.10.0 put it on "the other monitor", and with a second monitor above the main one it landed outside both: the owner could not reach Stop. Nothing of Deskhand's goes to a second monitor any more unless `panel_other_screen` is set in viewer.json. Every placement and every drag is checked, and a panel that is not wholly on a screen is moved back onto one.
