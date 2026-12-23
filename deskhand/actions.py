@@ -56,6 +56,8 @@ class Action:
 
     def label(self) -> str:
         a, text = self.args, self._label()
+        if a.get("risk"):
+            text += f"\nThis may trade or move real money ({a['risk']}). Allow only if you know it will not."
         if a.get("over"):
             text += f"\nThis replaces or deletes what is there now: “{a['over']}”"
         elif a.get("into") or a.get("holds"):

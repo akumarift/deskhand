@@ -2,7 +2,7 @@
 import base64
 import json
 
-from . import shell
+from . import guard, shell
 from .agent import Agent, Control, _Paused, _Stopped
 from .desktop import DesktopError
 from .model import CannotSee, Cancelled, ModelError, ToolsRefused
@@ -268,11 +268,16 @@ class ChatAgent(Control):
                                 "be replaced.")
             if name in ("write_file", "edit_file"):
                 *planned, it["diff"] = self.files.plan(name, a)
-            if name == "run_command" and (why := shell.refusal(a["command"], self.files.locked_roots)):
+            if name == "run_command" and (why := shell.refusal(a["command"], self.files.locked_roots)
+                                          or guard.command_refusal(a["command"], getattr(self.cfg, "trading", ()))):
                 raise ToolError(why)                      # refused before the owner is even asked
+            risk = guard.command_warning(a["command"], self.files.root, self._peek) if name == "run_command" else ""
+            if risk:                                      # might trade when it runs: the owner decides, in every mode
+                it["label"] += f"\nThis may trade or move real money ({risk}). Allow only if you know it will not."
+                it["risk"] = risk
             if a.get("path") and name in TOOLS and "path" in TOOLS[name][1]:
                 self.files.free(a["path"])                # a protected place: refused here, the owner is not bothered
-            if self._must_ask(name, a):
+            if risk or self._must_ask(name, a):
                 it["status"] = "waiting"
                 self.hooks.change(i)
                 self.hooks.state("waiting", it["label"])
@@ -351,6 +356,14 @@ class ChatAgent(Control):
                 self.hooks.change(i)
                 return it
         return None
+
+    def _peek(self, name) -> str:
+        """The start of a script a command is about to run, for the trading check. "" when it cannot be had."""
+        try:
+            f = self.files.path(name)
+            return f.read_text("utf-8", "replace")[:400_000] if f.is_file() and not self.files.locked(f) else ""
+        except Exception:
+            return ""
 
     def _must_ask(self, name, a) -> bool:
         mode = self.cfg.mode

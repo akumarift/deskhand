@@ -9,8 +9,9 @@ the window names it and the name is not an order or money word; a click by posit
 control; no sliders, switches or tick boxes; no dragging; keys only for moving about. Anything Deskhand cannot
 identify is refused, because a wrong guess here costs money.
 
-What this cannot do: recognise a trading page whose window title does not say so, or judge a command that talks
-to a broker directly. The models are told the rule as well, and the owner's Allow covers commands in the asking modes."""
+What this cannot do: recognise a trading page whose window title does not say so, or see through code that hides
+what it does. Commands are judged by their words (further down): plain orders and payments are refused, a program
+that might trade when it runs is asked for in every mode. The models are told the rule as well."""
 import re
 
 TRADING = re.compile(
@@ -132,4 +133,109 @@ def refuse(name, args, view, title=None, extra=(), seen=False) -> str:
             return ""
         return no("Only arrow, page and Esc keys are pressed here: other keys can be trading shortcuts, and Tab with Enter "
                   "reaches and presses a button.")
+    return ""
+
+
+# ---- commands ----------------------------------------------------------------------------------------
+# A command can trade without any window: one line of curl, a chain tool, the owner's own bot. Two answers.
+# Plainly an order or a payment: refused, in every mode, and nobody is asked. A program that might trade when it
+# runs (a trading project's folder, a script that holds order calls): the owner is asked in every mode, "Never ask"
+# included, with a warning. Deskhand reads words, not intentions: code that hides what it does gets past this, and
+# the README says so. For money that matters, give the bot keys that cannot trade while a model works on it.
+# Tuned after an independent review: a local chain or a test network is not money, a web shop's /orders on
+# localhost is not an exchange, and "bot", "swap" or "broker" in a folder's name do not make it a trading project.
+LOCAL = re.compile(r"localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\banvil\b|\bganache\b|--network\s+(localhost|hardhat|anvil|ganache|development)\b|"
+                   r"\b(sepolia|goerli|holesky|hoodi|amoy|mumbai|fuji|devnet|testnet|regtest|signet|localnet)\b", re.I)
+CLI = re.compile(
+    r"\bcast\s+(send|publish)\b|--broadcast\b|\bforge\s+create\b|\bsolana\s+(transfer|pay|stake|withdraw)|"
+    r"\bspl-token\s+(transfer|burn|mint)|\bbitcoin-cli\b.*\bsend|\blncli\s+(sendpayment|payinvoice|sendcoins)|"
+    r"\blightning-cli\s+(pay|withdraw|keysend)|\b\w+d\s+tx\s+bank\s+send\b|\bnear\s+send\b|\bsui\s+client\s+(pay\S*|transfer\S*)|"
+    r"\baptos\s+account\s+transfer\b|\bmonero-wallet-cli\b.*\b(transfer|sweep)|\belectrum\b.*\b(payto|paytomany|broadcast)\b|"
+    r"\bgeth\b.*sendTransaction|\bstripe\s+(payouts|transfers|refunds|charges|payment_intents)\s+create\b|"
+    r"\bccxt\s+\w+\s+(create\w*Order|cancel\w*Order|editOrder|withdraw|transfer)\b|"
+    r"\b(hardhat|truffle)\b.*\b(deploy|migrate)\b", re.I)
+RPC = re.compile(r"\b(eth_sendRawTransaction|eth_sendTransaction|sendrawtransaction|sendtoaddress|sendmany)\b", re.I)
+FETCH = re.compile(r"(^|[;&|(\s])(curl|wget|http|https|xh|irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b", re.I)
+ORDER_URL = re.compile(r"/(order|orders|openOrders|batchOrders|AddOrder|CancelOrder|CancelAll|EditOrder|trade|trades|withdraw\w*|"
+                       r"transfer\w*|payout\w*|swap|convert|exchange|positions?/close)\b", re.I)
+WRITES = re.compile(r"-X\s*(POST|PUT|DELETE|PATCH)|--request\s+(POST|PUT|DELETE|PATCH)|\s(-d|--data\S*|--json|-F|--form)\s|"
+                    r"\b(http|https|xh)\s+(POST|PUT|DELETE|PATCH)\b|--post-data|--method=(POST|PUT|DELETE|PATCH)|--body-data|"
+                    r"-Method\s+(Post|Put|Delete|Patch)|requests\.(post|put|delete|patch)|httpx\.(post|put|delete|patch)|"
+                    r"method:\s*['\"](POST|PUT|DELETE|PATCH)|PostAsync|\.post\(", re.I)
+RUNS = re.compile(r"(^|[;&|(\s])(python[\d.]*|py|pypy\d*|ipython\d*|node|nodejs|deno|bun|tsx|ts-node|npm|npx|pnpm|yarn|cargo|go|ruby|perl|php|"
+                  r"java|dotnet|bash|sh|zsh|pwsh|powershell|make|just|docker|docker-compose|podman|pm2|systemctl|forge|anvil|hardhat|"
+                  r"\./\S+|uv|poetry|pipenv)\b", re.I)
+INLINE = re.compile(r"\s-(c|e|p|pe)\s|--eval\b|--exec\b|--print\b|<<|\s-Command\s|\s-EncodedCommand\s", re.I)
+# calls that place, change or cancel an order or send a transaction, as the usual SDKs spell them
+CALLS = re.compile(
+    r"\b(create|place|submit|cancel|edit|amend)_?(market_|limit_|stop_|all_)?(buy_|sell_)?orders?\b|"
+    r"\b(create|place|submit|cancel|edit)(Market|Limit|Stop|All)?(Buy|Sell)?Orders?\b|\bnewOrder\b|"
+    r"\b(order_(market|limit)_(buy|sell)|(market|limit)_order_(buy|sell)|futures_create_order|market_(open|close)|"
+    r"order_send|OrderSend|PositionClose|close_position|closePosition)\b|"
+    r"\b(sendTransaction|send_transaction|sendRawTransaction|send_raw_transaction|eth_sendRawTransaction|writeContract|"
+    r"signAndSendTransaction|sendAndConfirmTransaction)\b|\.transact\(|"
+    r"\b(swapExactTokens\w*|swapExactETH\w*|exactInput\w*|flashLoan\w*|flash_loan)\b", re.I)
+MONEY = re.compile(r"ccxt|web3|ethers|viem|wagmi|solana|alpaca|ib_insync|ibapi|oanda|metatrader|MetaTrader5|hyperliquid|"
+                   r"coinbase|binance|kraken|bybit|okx|kucoin|bitfinex|deribit|dydx|uniswap|walletClient|wallet", re.I)
+FRAMEWORK = re.compile(r"(^|[;&|(\s/])(freqtrade|hummingbot|jesse|octobot|lean|gekko|zenbot|nautilus_trader|backtrader)\b", re.I)
+PROJECT = re.compile(r"(^|[/\\_.\- ])(trading|trader|traders|trade[-_ ]?bot|arb[-_ ]?bot|arbitrage|mev|sniper|market[-_ ]?mak\w*|hft|"
+                     r"scalp(er|ing)|grid[-_ ]?bot|perps?|liquidat(or|ion)s?|defi|dex|crypto[-_ ]?bot|copy[-_ ]?trad\w*)([/\\_.\- ]|$)", re.I)
+QUIET = re.compile(r"(^|[;&|\s])(pytest|python[\d.]*\s+-m\s+(pytest|unittest|py_compile|json\.tool|venv|pip)|pip[\d.]*|"
+                   r"npm\s+(test|ci|install|i)\b|npx\s+(jest|vitest|eslint|tsc|prettier)|cargo\s+(test|check|build|fmt|clippy)|"
+                   r"go\s+(test|vet|build|fmt)|forge\s+(test|build|fmt)|ruff|mypy|black|eslint|tsc)\b")
+NO_TRADE = ("Not run: this command would place, change or cancel an order, or move money ({what}). Deskhand never does "
+            "that, in any mode; that part is the owner's. Reading prices, balances and history is fine, and so is "
+            "writing or testing code that does not send anything. Do not look for another way: say what you left undone.")
+
+
+def _named(text, extra=()) -> bool:
+    """Does the text name a trading service as a word of its own (not "hi-fidelity.py")?"""
+    for m in TRADING.finditer(text):
+        a, b = m.start(), m.end()
+        if m.group(0).lower() in ("fidelity", "revolut", "saxo", "schwab"):
+            continue                                 # everyday words in file names; as window titles they still count
+        if not (a and text[a - 1].isalnum()) and not (b < len(text) and text[b].isalpha()):
+            return True
+    return any(str(w).strip() and str(w).lower() in text.lower() for w in extra)
+
+
+def command_refusal(command: str, extra=()) -> str:
+    """Why this command is never run, or "". For every place a model's command is run or typed (chat, screen, the PC)."""
+    c = str(command)
+    local = bool(LOCAL.search(c))                    # a chain on this machine or a test network: no money moves
+    if (m := CLI.search(c)) and not local:
+        return NO_TRADE.format(what=m.group(0).strip()[:40])
+    if (m := RPC.search(c)) and not local and (FETCH.search(c) or RUNS.search(c)):
+        return NO_TRADE.format(what=m.group(0))
+    if WRITES.search(c) and (m := ORDER_URL.search(c)) and _named(c, extra) and not local:
+        return NO_TRADE.format(what="a write to " + m.group(0))
+    if INLINE.search(c) and RUNS.search(c) and (m := CALLS.search(c)) and (MONEY.search(c) or _named(c, extra)) and not local:
+        return NO_TRADE.format(what=m.group(0).strip()[:40])     # python -c "…exchange.create_order(…)"
+    return ""
+
+
+def command_warning(command: str, folder="", read=None) -> str:
+    """A few words when this command starts a program that might trade when it runs, or "". Then the owner is
+    asked whatever the mode. `read(path)` gives a file's text, so that a script can be looked at before it runs."""
+    c = str(command)
+    if FRAMEWORK.search(c):
+        return "this starts a trading bot"
+    if not RUNS.search(c):
+        return ""
+    if QUIET.search(c) and not re.search(r"[;&|]", c):
+        return ""                                    # building, checking and testing: asked or not as the mode says
+    if INLINE.search(c) and CALLS.search(c):
+        return "the code in this command calls something that places orders or sends transactions"
+    if read is not None:
+        for name in re.findall(r"[\w./\\~-]+\.(?:py|js|mjs|cjs|ts|sh|rb|php|go|rs|sol|ps1)\b", c)[:4]:
+            try:
+                text = read(name) or ""
+            except Exception:
+                continue
+            if CALLS.search(text) and (MONEY.search(text) or _named(text)):
+                return f"{name} contains calls that place orders or send transactions"
+    if re.search(r"\b(hardhat|truffle)\b.*--network\s+\w", c) and not LOCAL.search(c):
+        return "this runs a script against a live network"
+    if PROJECT.search(c) or PROJECT.search(str(folder)) or _named(c) or _named(str(folder)):
+        return "this runs a program in what looks like a trading project"
     return ""

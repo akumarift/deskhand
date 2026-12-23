@@ -590,3 +590,21 @@ def test_folders_are_listed_for_choosing_but_never_protected_ones(chat):
     chat.ask("settings", change={"protected": [str(chat.dir / "secret")]})
     assert "protected" in chat.ask("folders", path=str(chat.dir / "secret")).get("error", "")
     assert "secret" not in chat.ask("folders", path=str(chat.dir))["folders"]
+
+
+def test_a_bot_is_asked_for_in_never_ask_and_an_order_is_refused(chat):
+    bot = chat.dir / "arb-bot"; bot.mkdir()
+    (bot / "main.py").write_text("print('ran')\n")
+    chat.ask("settings", change={"mode": "ask_never"})
+    chat.ask("set_chat", id=chat.id, change={"folder": str(bot)})
+    script({"call": ["run_command", {"command": "curl -X POST https://api.binance.com/api/v3/order -d symbol=BTCUSDT"}]},
+           {"call": ["run_command", {"command": "python3 main.py > out.txt"}]}, {"text": "Done."})
+    chat.ask("send", id=chat.id, text="go")
+    chat.state("waiting")                                   # "never ask" asks here
+    assert not (bot / "out.txt").exists()
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    assert any(i["t"] == "tool" and i["status"] == "failed" and "place, change or cancel an order" in i["result"] for i in items)
+    assert "may trade or move real money" in items[-1]["label"]
+    chat.ask("answer", kind="skip")
+    chat.state("idle")
+    assert not (bot / "out.txt").exists()

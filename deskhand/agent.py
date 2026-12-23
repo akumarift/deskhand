@@ -6,6 +6,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from PIL import Image, ImageChops
 
@@ -745,6 +746,11 @@ class Agent(Control):
                 if command is True:                # ("unknown": nobody can tell where they go, so asked all the same)
                     a.args["terminal"] = True
                 must_ask = self.cfg.mode != ASK_NEVER
+        said = a.args.get("command", "") if a.name == "run_command" else a.args.get("text", "") if a.name == "type" and a.args.get("terminal") else ""
+        if said and not self.remote_shell and (risk := guard.command_warning(said, "", self._script)):
+            a.args["risk"], must_ask = risk, True  # a program that might trade when it runs: the owner decides, in every mode
+        elif said and self.remote_shell and (risk := guard.command_warning(said, "")):
+            a.args["risk"], must_ask = risk, True  # (on another computer its files cannot be looked into from here)
         if over := self._over(a):                  # the owner's own text would go: asked whatever the mode
             a.args["over"], must_ask = over, True
         elif must_ask and a.name in ("type", "key", "fill") and self.controls and not a.args.get("terminal"):
@@ -863,6 +869,8 @@ class Agent(Control):
     def _guarded(self, a):
         """The owner's standing rules (guard.py). Works from the list of controls; without one, from the window
         titles alone, where this desktop can tell them."""
+        if a.name == "run_command" and (why := guard.command_refusal(a.args.get("command", ""), getattr(self.cfg, "trading", ()))):
+            return why
         view, title = self.view, None
         if view is None:
             view = self._bare_view()
@@ -944,7 +952,7 @@ class Agent(Control):
                     if not TERMINAL.search(w.get("cls") or ""):
                         return "", False
                     if self.commands:
-                        return "", True
+                        return self._typed_order(a), True
                     return ("A terminal window has the keyboard, and the owner has switched commands off, so nothing "
                             "was typed."), False
             except Exception:
@@ -955,7 +963,7 @@ class Agent(Control):
             if not self.commands:
                 return ("Deskhand cannot tell here which window has the keyboard, and the owner has switched commands "
                         "off, so nothing was typed: it could have been a terminal. Use fill or click instead."), False
-            return "", "unknown"
+            return self._typed_order(a), "unknown"
         k = None
         for _ in range(2):                         # it can tell, but did not answer: once more, then nothing is typed
             try:
@@ -971,7 +979,13 @@ class Agent(Control):
             return ("Deskhand could not find out which window has the keyboard, so nothing was typed. "
                     "Click into the program and try again."), False
         if k.get("own"):
-            return "No program window has the keyboard, so nothing was typed. Click into the program first.", False
+            # Nothing of a program has the keyboard: often a dialog of the desktop itself is open (GNOME's "Run a
+            # Command", the overview, a menu). Escape closes those and harms nothing; it used to be refused too,
+            # which left the model shut out with no way back (found by a benchmark run that began with one open).
+            if a.name == "key" and str(a.args.get("keys", "")).lower().strip() in ("esc", "escape"):
+                return "", False
+            return ("No program window has the keyboard, so nothing was typed. If a dialog or menu of the desktop "
+                    "itself is open, press escape; otherwise click into the program first."), False
         if not k.get("terminal"):
             return "", False
         if not self.commands:
@@ -979,7 +993,25 @@ class Agent(Control):
                     "typed. Bring the program you are working in to the front."), False
         if a.name == "type" and (why := shell.refusal(a.args["text"], self.cfg.locked(), typed=True)):
             return why.replace("Not run: this command", "Not typed: this text"), False                      # the same refusal a command naming a protected place gets
-        return "", True
+        return self._typed_order(a), True
+
+    def _typed_order(self, a) -> str:
+        """Text that goes, or may go, into a terminal: an order typed there is an order. "" when it is none."""
+        if a.name != "type":
+            return ""
+        why = guard.command_refusal(a.args.get("text", ""), getattr(self.cfg, "trading", ()))
+        return why.replace("Not run: this command", "Not typed: this text")
+
+    def _script(self, name) -> str:
+        """The start of a script a command is about to run, for the trading check. "" when it cannot be had."""
+        try:
+            f = Path(name).expanduser()
+            f = f if f.is_absolute() else Path.home() / f
+            if any(f.resolve() == r or f.resolve().is_relative_to(r) for r in self.cfg.locked()):
+                return ""
+            return f.read_text("utf-8", "replace")[:400_000] if f.is_file() else ""
+        except Exception:
+            return ""
 
     def _type(self, text):
         """Type, and where the list shows which field has the keyboard, make sure the text arrived there.

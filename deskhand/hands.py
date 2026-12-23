@@ -217,6 +217,9 @@ class Hands:
         command = str(command)
         if why := command_refusal(command):
             return why
+        from . import guard
+        if why := guard.command_refusal(command):    # an order or a payment by command line: never, in any mode
+            return why
         if sys.platform != "win32":
             from . import shell
             self._halted = False

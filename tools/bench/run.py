@@ -65,6 +65,12 @@ def tidy(known):
 
 # Leftovers of a run that was cut short (a test window still open) spoil the next one: the model starts in the
 # wrong window. Only the test's own programs are named here, never anything the owner might have open.
+try:                                                  # a dialog of the desktop itself left open (Alt+F2) blocks every task
+    from deskhand.elements import XWindows
+    if not any(w.get("active") for w in XWindows().all()):
+        desk.press("esc"); time.sleep(0.5)
+except Exception:
+    pass
 for pat in ("nautilus --new-window " + str(tasks.BOX), "gnome-text-editor --standalone", "dh-web/profile", "demo_app.py",
             "zenity .*--title=Question for you", "Test backdrop"):
     os.system(f"pkill -u {os.getuid()} -f '{pat}' 2>/dev/null")

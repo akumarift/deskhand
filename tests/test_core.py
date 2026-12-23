@@ -973,6 +973,9 @@ def test_keys_into_a_terminal_count_as_a_command(tmp_path, monkeypatch):
     m = typing()
     a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(nobody))
     assert s.did == [] and "No program window has the keyboard" in m.prompts[1]
+    m = Model(many({"action": "key", "keys": "escape"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(Term(controls4().items) if False else nobody))
+    assert ("key", "escape") in s.did                                                       # the way out of a desktop dialog stays open
 
 
 # ---- commands on the computer whose screen it is; show me; trading -----------------------------------
@@ -1259,3 +1262,53 @@ def test_more_files_that_run_by_themselves():
               "C:/Users/u/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat"):
         assert STARTUP.search(p), p
     assert not STARTUP.search("/home/u/project/notes.txt")
+
+
+def test_commands_that_trade_are_refused_and_bots_are_asked_for():
+    """The lists come from an independent review of the first version: what it missed, and what it wrongly stopped."""
+    from deskhand import guard as g
+    refused = """cast send 0xabc 'transfer(address,uint256)' 0x1 5 --rpc-url https://eth.llamarpc.com
+forge script Deploy.s.sol --broadcast
+python -c "import ccxt; ccxt.binance().create_order('BTC/USDT','market','buy',1)"
+curl -X POST https://api.binance.com/api/v3/order -d 'symbol=BTCUSDT'
+solana transfer abc 1
+curl -X POST https://mainnet.infura.io/v3/KEY -d '{"jsonrpc":"2.0","method":"eth_sendRawTransaction","params":["0xf8"],"id":1}'
+python -c "import ccxt; ccxt.kraken(c).createMarketBuyOrder('BTC/USD',0.1)"
+python -c "from binance import Client; Client(k,s).order_market_buy(symbol='BTCUSDT')"
+node -e "await walletClient.writeContract({address:a})"
+curl -X POST https://api.kraken.com/0/private/AddOrder -d "pair=XBTUSD&type=buy"
+curl -X DELETE "https://api.binance.com/api/v3/openOrders?symbol=BTCUSDT"
+python -c "import requests; requests.post('https://api.binance.com/api/v3/order', data=d)"
+irm https://api.binance.com/api/v3/order -Method Post -Body $b
+py -c "import ccxt; e.create_order('BTC/USDT','market','buy',1)"
+gaiad tx bank send a b 5uatom
+lightning-cli pay lnbc1
+stripe payouts create --amount=1000
+geth attach --exec "eth.sendTransaction({from:a,to:b})" """.strip().split("\n")
+    fine = """curl -s https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT
+python analyse.py
+cast call 0xabc 'balanceOf(address)' 0x1
+grep -rn 'create_order(' src/
+forge test -vv
+curl -X POST http://localhost:8000/api/orders -d '{"sku":1}'
+curl -X POST https://api.github.com/repos/o/r/transfer -d '{}'
+cd shop && grep -rn "placeOrder" . | head; npm test
+npx jest -t createOrder
+sed -i 's/create_order(/create_order_v2(/' app/orders.py && python -m pytest
+python -c "from shop.services import create_order; print(create_order(cart))"
+python -c "s.withdraw(5)"
+bash -lc 'echo "TODO: implement place_order()" >> NOTES.md'
+forge script D.s.sol --rpc-url http://127.0.0.1:8545 --broadcast
+cast send 0x5Fb --rpc-url http://localhost:8545 "inc()"
+npx hardhat run scripts/deploy.js --network sepolia""".strip().split("\n")
+    assert [c for c in refused if "Not run" not in g.command_refusal(c)] == []
+    assert [c for c in fine if g.command_refusal(c)] == []
+    asked = [("python main.py", "/home/u/arb-bot"), ("npm start", "/home/u/trading-desk"), ("freqtrade trade --config c.json", "/x"),
+             ("npx hardhat run scripts/send.js --network mainnet", "/x")]
+    quiet = [("python main.py", "/home/u/website"), ("pytest -q", "/home/u/arb-bot"), ("git status", "/home/u/arb-bot"),
+             ("node bot.js", "/x"), ("python discord_bot.py", "/x"), ("npm start", "/home/u/code/telegram-bot"),
+             ("python scripts/swap_columns.py", "/x"), ("docker logs rabbitmq-broker", "/x"), ("python plot.py", "/home/u/tradeoffs"),
+             ("python hi-fidelity.py", "/x"), ("npm run dev", "/home/u/arbor")]
+    assert [x for x in asked if not g.command_warning(*x)] == [] and [x for x in quiet if g.command_warning(*x)] == []
+    assert g.command_warning("python go.py", "/home/u/x", lambda n: "import ccxt\nex.create_order(1)")       # the script is looked into
+    assert g.command_warning("python go.py", "/home/u/x", lambda n: "shop.create_order(cart)") == ""         # a web shop is not a broker

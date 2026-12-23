@@ -1,5 +1,14 @@
 # Changes
 
+## 0.10.9
+- Trading by command. A command can trade without any window, and until now only the instruction to the model and your Allow stood in the way; in "Never ask" nothing did. Now, in chat, on the screen and on the PC:
+  - Refused in every mode, nobody is asked: a command that plainly places, changes or cancels an order or sends money. Chain tools that send (`cast send`, `--broadcast`, `solana transfer` and the like), order and withdrawal calls in code run from the command line, and writes to an exchange's order, withdrawal or transfer address. The same text typed into a terminal is not typed.
+  - Asked in every mode, "Never ask" included, with a warning: running a program in what looks like a trading project (a folder or command named trading, arb-bot, arbitrage, market-maker, defi and the like, or a known bot framework), or a script that contains order or transaction calls of a trading library. Building, testing and reading are not affected.
+  - A chain on this machine or a test network is not money and is left alone, and so are a web shop's own `/orders` on localhost and folders that merely have "bot", "swap" or "broker" in their name. An independent review of the first version found eight kinds of command it missed and four kinds of everyday work it stopped; its examples are now tests.
+  - This reads words, not intentions. Code that hides what it does gets past it. For money that matters, give a bot keys that cannot trade while a model works on it.
+- Escape gets through when no program window has the keyboard. With a dialog of the desktop itself open (GNOME's "Run a Command"), Deskhand refused every key, Escape included, and the model had no way out; a benchmark run that began with one open lost three tasks to it.
+- A measured one-off, not fixed: asked to run a script and report, the model once called "use the screen" with nothing to do, and the job ended without an answer (1 of 5 runs).
+
 ## 0.10.8
 From the code review and live test of 23 December (Windows PC against the Linux machine). Safety first; what is not done is listed at the end.
 - Text that was already there is the owner's. On the owner's PC Notepad opened with an unsaved note in it; the model typed into it and then went for Ctrl+A to "start clean". Now select-all followed by typing or deleting, and putting text into a field that already holds some, need an Allow in every setting, "Never ask" included, and the question shows what would go. The model is told to open a new document or tab instead. What Deskhand itself typed in the job does not count as the owner's, and neither does a short one-line box (the file name a Save dialog offers, a search box, an address bar): replacing that is what it is for.
