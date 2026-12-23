@@ -3,6 +3,7 @@ import difflib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 
@@ -228,35 +229,27 @@ class Files:
             # Such patterns can keep a processor busy for hours on one long line.
             raise ToolError("That pattern is too long or repeats a repeated group, like (a+)+. Use a simpler one.")
         try:
-            rx = re.compile(pattern)
+            re.compile(pattern)
         except re.error as e:
             raise ToolError(f"Not a valid pattern: {e}") from None
-        base, hits, looked = self.free(path), [], 0
+        base = self.free(path)
         if not base.exists():
             raise ToolError(f"There is no {path}.")
-        walk = [(base.parent, [], [base.name])] if base.is_file() else os.walk(base)
-        for folder, dirs, files in walk:
-            dirs[:] = sorted(d for d in dirs if d not in SKIP and not self.locked((Path(folder) / d).resolve()))
-            for name in sorted(files):
-                f = Path(folder) / name
-                looked += 1
-                if self.locked_roots and self.locked(f.resolve()):
-                    continue
-                try:
-                    if looked > 20000 or f.stat().st_size > 1_000_000 or not f.is_file():
-                        continue
-                    data = f.read_bytes()
-                except OSError:
-                    continue
-                if b"\0" in data[:2000]:
-                    continue
-                for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-                    if rx.search(line[:2000]):
-                        shown = f.relative_to(self.root) if f.is_relative_to(self.root) else f
-                        hits.append(f"{shown}:{n}: {line.strip()[:200]}")
-                        if len(hits) >= 100:
-                            return "\n".join(hits) + "\n… more matches; narrow the search."
-        return "\n".join(hits) or "No matches."
+        # In a process of its own with a time limit: a pattern the check above does not catch, like (a|aa)+$, would
+        # otherwise hold the whole engine, Stop included, for as long as it likes.
+        import subprocess
+        job = json.dumps({"pattern": pattern, "base": str(base), "root": str(self.root), "locked": [str(r) for r in self.locked_roots]})
+        try:
+            r = subprocess.run([sys.executable, "-c", "from deskhand.tools import _search_main; _search_main()"], input=job.encode(),
+                               capture_output=True, timeout=20, cwd=str(Path(__file__).resolve().parent.parent))
+        except subprocess.TimeoutExpired:
+            raise ToolError("The search took longer than 20 seconds and was stopped. Use a simpler pattern or a "
+                            "smaller folder.") from None
+        except OSError:
+            return scan(pattern, base, self.root, self.locked_roots)
+        if r.returncode != 0:
+            return scan(pattern, base, self.root, self.locked_roots)
+        return r.stdout.decode("utf-8", "replace")
 
     def plan(self, name, a) -> tuple:
         """Work out a change without making it: (path, new text, diff)."""
@@ -278,5 +271,55 @@ class Files:
     @staticmethod
     def apply(f: Path, new: str):
         f.parent.mkdir(parents=True, exist_ok=True)
-        with open(f, "w", encoding="utf-8", newline="") as h:
-            h.write(new)
+        # Written beside the file and swapped in: a full disk or a crash half-way leaves the old file whole
+        # instead of a cut-off one. Where that cannot be done (no right to create files there), the plain way.
+        tmp = f.with_name(f".{f.name}.deskhand-{os.getpid()}")
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="") as h:
+                h.write(new)
+            if f.exists():
+                import shutil
+                shutil.copymode(f, tmp)
+            os.replace(tmp, f)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            with open(f, "w", encoding="utf-8", newline="") as h:
+                h.write(new)
+
+
+def scan(pattern, base, root, locked) -> str:
+    """Search files under base for the pattern. The work behind Files.search; runs in a process of its own."""
+    rx, base, root, locked = re.compile(pattern), Path(base), Path(root), [Path(r) for r in locked]
+    is_locked = lambda f: any(f == r or f.is_relative_to(r) for r in locked)
+    hits, looked = [], 0
+    walk = [(base.parent, [], [base.name])] if base.is_file() else os.walk(base)
+    for folder, dirs, files in walk:
+        dirs[:] = sorted(d for d in dirs if d not in SKIP and not is_locked((Path(folder) / d).resolve()))
+        for name in sorted(files):
+            f = Path(folder) / name
+            looked += 1
+            if locked and is_locked(f.resolve()):
+                continue
+            try:
+                if looked > 20000 or f.stat().st_size > 1_000_000 or not f.is_file():
+                    continue
+                data = f.read_bytes()
+            except OSError:
+                continue
+            if b"\0" in data[:2000]:
+                continue
+            for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+                if rx.search(line[:2000]):
+                    shown = f.relative_to(root) if f.is_relative_to(root) else f
+                    hits.append(f"{shown}:{n}: {line.strip()[:200]}")
+                    if len(hits) >= 100:
+                        return "\n".join(hits) + "\n… more matches; narrow the search."
+    return "\n".join(hits) or "No matches."
+
+
+def _search_main():
+    job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    sys.stdout.buffer.write(scan(job["pattern"], job["base"], job["root"], job["locked"]).encode("utf-8"))

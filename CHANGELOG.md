@@ -1,5 +1,10 @@
 # Changes
 
+## 0.10.10
+- A search pattern that would never finish (like `(a|aa)+$` on a long line) is stopped after 20 seconds. It used to hold the whole engine, Stop included. Searching now runs in a process of its own.
+- A file is written beside the old one and swapped in, so a full disk or a crash half-way leaves the old file whole, with its permissions.
+- Measured on this version: coding set 30 of 30 (6.7 s per job), held-out screen tasks 16 of 16 (8.6 s per task).
+
 ## 0.10.9
 - Trading by command. A command can trade without any window, and until now only the instruction to the model and your Allow stood in the way; in "Never ask" nothing did. Now, in chat, on the screen and on the PC:
   - Refused in every mode, nobody is asked: a command that plainly places, changes or cancels an order or sends money. Chain tools that send (`cast send`, `--broadcast`, `solana transfer` and the like), order and withdrawal calls in code run from the command line, and writes to an exchange's order, withdrawal or transfer address. The same text typed into a terminal is not typed.

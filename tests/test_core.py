@@ -1312,3 +1312,17 @@ npx hardhat run scripts/deploy.js --network sepolia""".strip().split("\n")
     assert [x for x in asked if not g.command_warning(*x)] == [] and [x for x in quiet if g.command_warning(*x)] == []
     assert g.command_warning("python go.py", "/home/u/x", lambda n: "import ccxt\nex.create_order(1)")       # the script is looked into
     assert g.command_warning("python go.py", "/home/u/x", lambda n: "shop.create_order(cart)") == ""         # a web shop is not a broker
+
+
+def test_a_search_that_would_never_end_is_stopped(tmp_path, monkeypatch):
+    import subprocess, time
+    from deskhand.tools import Files, ToolError
+    (tmp_path / "a.txt").write_text("needle here\n" + "a" * 60 + "b\n")
+    f = Files(tmp_path, [])
+    assert "a.txt:1: needle here" in f.search("needle")
+    real = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: real(*a, **{**k, "timeout": 2}))    # the limit, shortened for the test
+    t = time.time()
+    with pytest.raises(ToolError, match="took longer"):
+        f.search("(a|aa)+$")
+    assert time.time() - t < 8
