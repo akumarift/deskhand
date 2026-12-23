@@ -49,6 +49,19 @@ def clean_name(text: str) -> str:
     return t.rstrip("/")
 
 
+def real_name(path: str) -> str:
+    """A model's own name from the file its server loaded: "…/Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf"
+    becomes "Qwen4 35B A3B Uncensored". Servers are often started under a made-up name ("slot-b", "default");
+    the file says what the model really is."""
+    base = re.sub(r"\.gguf$", "", str(path).replace("\\", "/").rstrip("/").split("/")[-1], flags=re.I)
+    base = re.sub(r"-\d{5}-of-\d{5}$", "", base)
+    parts = [p for p in re.split(r"[-_ ]+", base) if p]
+    quant = re.compile(r"^(i\d+|q\d+(k|km|ks|kl|k_m|k_s|k_l)?|k|m|s|l|f16|bf16|fp16|f32|gguf|ad|imat(rix)?)$", re.I)
+    while len(parts) > 1 and quant.match(parts[-1]):
+        parts.pop()
+    return " ".join(parts)[:60]
+
+
 def short(name: str) -> str:
     base = name.replace("\\", "/").rstrip("/").split("/")[-1]
     base = re.sub(r"\.gguf$", "", base, flags=re.I)
@@ -58,6 +71,7 @@ def short(name: str) -> str:
 class Library:
     def __init__(self, cfg):
         self.cfg, self.models, self._caps, self._locked = cfg, {}, {}, set()
+        self._real = {}                              # model id -> its own name, where the server says which file it loaded
         self._seen = {}                              # server -> (when, its models): asked again only after a while
 
     def _offered(self, url, key, fresh):
@@ -106,7 +120,8 @@ class Library:
 
     def _options(self, m):
         o = self.cfg.models.get(m.id, {})
-        m.label = str(o.get("nick") or (m.label if m.kind == "claude" else short(m.name)))
+        # the name the owner gave it; else the model's own name from its file (not "slot-b"); else the server's word
+        m.label = str(o.get("nick") or (m.label if m.kind == "claude" else self._real.get(m.id) or short(m.name)))
         m.context = max(2048, int(o.get("context") or m.context))
         m.think = bool(o.get("think", m.think))
         m.hidden = bool(o.get("hidden", False))
@@ -159,6 +174,8 @@ class Library:
                         r = s.get(m.url + "/props", timeout=2)                # llama.cpp
                         if r.ok and "modalities" in r.json():
                             caps = (bool(r.json()["modalities"].get("vision")), None, None)
+                        if r.ok and r.json().get("model_path"):
+                            self._real[m.id] = real_name(r.json()["model_path"])
             except _FAILS:
                 pass
             if caps == (None, None, None):

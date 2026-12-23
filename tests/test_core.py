@@ -1402,3 +1402,9 @@ def test_a_picture_is_cut_to_full_hd(monkeypatch):
         b64, about = images.make("http://x", "a blue wall", shape)
         assert Image.open(io.BytesIO(base64.b64decode(b64))).size == want and f"{want[0]} x {want[1]}" in about
     assert [s["size"] for s in sent] == ["1920x1088", "1088x1920", "1088x1088", "1920x1088"]
+
+
+def test_a_model_is_called_by_the_name_of_its_file_not_its_slot():
+    from deskhand.library import real_name
+    assert real_name("/models/gguf/x/Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf") == "Qwen4 35B A3B Uncensored"
+    assert real_name("C:\\m\\gemma-3-27b-it-Q4_K_M.gguf") == "gemma 3 27b it" and real_name("/x/phi-4.gguf") == "phi 4"

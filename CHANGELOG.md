@@ -1,5 +1,8 @@
 # Changes
 
+## 0.10.18
+- A model is shown under its own name. Where a llama.cpp server says which file it loaded, Deskhand shows "Qwen4 35B A3B Uncensored" instead of the name the server was started under ("slot-b"). A name you gave it yourself under Models still wins, and nothing is changed on the server.
+
 ## 0.10.17
 - Pictures are full HD: 1920 x 1080 by default, 1080 x 1920 ("tall") or 1080 x 1080 ("square") on request. The image model is asked for sides that divide by 16 and the picture is cut to the exact size. Measured with Chroma1-HD at 26 steps: about five minutes a picture, sharp at full size and true to a prompt with seven things in it. The model is told to say that it will take that long.
 
