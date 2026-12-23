@@ -389,7 +389,8 @@ class Job(Hooks):
             time.sleep(0.2)
 
 
-GUEST_OPS = {"hello", "models", "new_chat", "open_chat", "delete_chat", "set_chat", "send", "stop", "pause", "answer"}
+GUEST_OPS = {"hello", "models", "new_chat", "open_chat", "delete_chat", "set_chat", "send", "stop", "pause", "answer",
+             "my_files", "my_file", "put_file"}
 QUIET_OPS = {"ack", "rect", "frame_ok", "watch"}        # things a window says that mean nothing for a guest
 
 
@@ -442,12 +443,41 @@ class GuestSide:
         return self.chats.all[id]
 
     # ---- what a guest may ask for ---------------------------------------------------------
+    # ---- their own files: looked at, fetched and added from their own computer ---------------
+    def _own(self):
+        me = self.e.person(self.name) or {}
+        if not me.get("box"):
+            raise ModelError("This account has no computer of its own on this machine.")
+        return box.box(self.name, {k: me.get(k) for k in box.DEFAULTS}, tag=self.e.tag(me),
+                       internet=lambda: bool((p := self.e.person(self.name)) and p.get("on") is not False
+                                             and p.get("box") and p.get("internet")))
+
+    def _asked(self, r):
+        if r.get("error"):
+            raise ModelError(r["error"])
+        return r
+
+    def op_my_files(self, v, path="", **_):
+        return self._asked(self._own().tool("tree", {"path": str(path)}))
+
+    def op_my_file(self, v, path, **_):
+        return self._asked(self._own().tool("get", {"path": str(path)}, timeout=60, most=40_000_000))
+
+    def op_put_file(self, v, name, data, path="", **_):
+        b = self._own()
+        if len(str(data)) > 34_000_000:                      # 25 MB as base64
+            raise ModelError("That file is too large to add this way (25 MB at most).")
+        if why := b.full():
+            raise ModelError(why)
+        return self._asked(b.tool("put", {"name": str(name), "data": str(data), "path": str(path)}, timeout=60))
+
     def op_hello(self, v, **_):
         ms = self._models()
         if (g := self.e.person(self.name)) is not None:
             g["seen"] = int(time.time())
             self.e.cfg.save()
         return {"version": __version__, "host": socket.gethostname(), "guest": self.name, "chats": self.chats.list(),
+                "box": bool((self.e.person(self.name) or {}).get("box")),
                 "state": self.now, "busy": self.job is not None,
                 "settings": {"mode": ASK_ALL, "commands": False, "image_side": 1280, "max_steps": 1, "screen_model": "",
                              "model": ms[0].id if ms else "", "folder": "", "servers": [], "protected": [],
@@ -511,9 +541,7 @@ class GuestSide:
             me = self.e.person(self.name) or {}
             own = None
             if me.get("box"):                        # a computer of their own: the tools work in their container
-                own = box.box(self.name, {k: me.get(k) for k in box.DEFAULTS}, tag=self.e.tag(me),
-                              internet=lambda: bool((p := self.e.person(self.name)) and p.get("on") is not False
-                                                    and p.get("box") and p.get("internet")))
+                own = self._own()
             job.agent = ChatAgent(c["items"], self.folder, Client(model), Client(model), None, self.e.cfg, job,
                                   guest=self.name, guest_images=me.get("images"), guest_per_hour=int(me.get("per_hour", 12)),
                                   box=own)
@@ -1238,6 +1266,14 @@ def dial(start=True) -> socket.socket:
 
 def run_engine():
     join_session()
+    if (watch := os.environ.get("DESKHAND_DIE_WITH", "")).isdigit():
+        # Started by a test run: it ends when that run is gone, however the run ended. (Six engines of killed
+        # test runs were found a day later, still holding their models' stand-ins.)
+        def gone():
+            while os.path.exists(f"/proc/{watch}"):
+                time.sleep(2)
+            os._exit(0)
+        threading.Thread(target=gone, daemon=True).start()
     Engine().serve()
 
 

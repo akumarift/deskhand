@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.1
+- "My files" for people with a computer of their own: a button at the top of their chat opens their folder on the machine. They can look through it, save a file to their own computer and add one from it (25 MB at most each way; a file added never replaces one that is there). Like their other tools, this works inside their container only.
+- Test runs clean up after themselves however they end: the stand-in model server and the test engine stop when the run that started them is gone. (A killed run had left a stand-in on the model port for a day, and six engines.)
+- Measured on 0.11.0: coding set 30 of 30 at 5.8 s a job; main screen set 24 of 24; held-out screen tasks 27 of 28.
+
 ## 0.11.0
 A computer of their own for each person you invite.
 - On the People page a person can be given "a computer of their own": a container on the machine (Podman, run without root) with a private folder. In it the model lists, reads, searches, writes and edits their files and runs commands for them, the way it works for you, and nothing is asked, because it is theirs. Python, Node, git and the usual build tools are there; `pip` and `npm` install into their folder.

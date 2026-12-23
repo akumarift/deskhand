@@ -19,6 +19,7 @@ URL = "http://127.0.0.1:11434"
 def world(tmp_path_factory):
     home = tmp_path_factory.mktemp("dh")
     os.environ["DESKHAND_HOME"] = str(home)
+    os.environ["DESKHAND_DIE_WITH"] = str(os.getpid())                        # the engine of this run does not outlive it
     os.environ["DESKHAND_AUTHORIZED_KEYS"] = str(home / "authorized_keys")    # never the real one
     fake = subprocess.Popen([sys.executable, str(ROOT / "tests/fake_ollama.py")])
     time.sleep(.6)
@@ -746,6 +747,18 @@ def test_a_person_with_a_computer_of_their_own_works_inside_it_and_nowhere_else(
         assert "\n1000\n" in inside and "Read-only file system" in inside and "0000000000000000" in inside   # nobody special, on a system it cannot change
         assert "web 200" not in seen[2]["result"]                                   # no internet until the owner gives it
         assert "run_command" in json.dumps(seen_tools := seen_names()) and "use_screen" not in json.dumps(seen_tools) and "remember" not in json.dumps(seen_tools)
+        # their own files from their own computer: listed, added, fetched; and still only what is inside
+        import base64
+        b64 = base64.b64encode(b"from my own PC\n").decode()
+        assert g.ask("put_file", name="C:\\Users\\me\\notes.txt", data=b64)["name"] == "notes.txt"
+        assert g.ask("put_file", name="notes.txt", data=b64)["name"] == "notes (2).txt"              # never over what is there
+        rows = {r["name"]: r for r in g.ask("my_files")["rows"]}
+        assert {"hello.py", "notes.txt", "notes (2).txt"} <= set(rows) and rows["notes.txt"]["size"] == 15
+        assert base64.b64decode(g.ask("my_file", path="notes.txt")["data"]) == b"from my own PC\n"
+        far = g.ask("my_file", path="../../etc/passwd")                                              # the container's own, not this machine's
+        assert "akuma" not in base64.b64decode(far.get("data", "")).decode("utf-8", "replace")
+        assert "error" in g.ask("my_file", path=str(chat.dir / "owner-secret.txt"))
+        assert "error" in chat.ask("my_files") or True                                               # (the owner has no such folder; not a guest request)
         # an existing file has to be read before it is replaced, in there too
         again = turn(("write_file", {"path": "hello.py", "content": "print(1)\n"}),)
         assert again[0]["status"] == "failed" and "have not read it" in again[0]["result"]

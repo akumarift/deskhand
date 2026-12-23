@@ -163,6 +163,10 @@ class Main(QWidget):
         self.small.toggled.connect(self._small)
         head = QHBoxLayout()
         head.addWidget(self.title, 1)
+        self.my_files = button("📁  My files", "folder", lambda: self._open_my_files(),
+                               "Your own folder on that machine: see what is there, save a file to this computer, add one from it.")
+        self.my_files.hide()
+        head.addWidget(self.my_files)
         head.addWidget(self.folder)
         head.addWidget(self.small)
         head.addWidget(self.watch)
@@ -478,6 +482,7 @@ class Main(QWidget):
         self.me = r.get("me", "")
         QTimer.singleShot(20000, lambda: setattr(self, "retries", 0) if self.link else None)   # it held: start counting anew
         self.settings, self.guest = r["settings"], r.get("guest", "")
+        self.has_box = bool(r.get("box"))
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
         self.states = {s["chat"]: s for s in r.get("states", []) if s["name"] != "idle"}
         self._chat_list(r["chats"])
@@ -804,6 +809,10 @@ class Main(QWidget):
             self.live_row.deleteLater()
             self.live_row = None
 
+    def _open_my_files(self):
+        from .dialogs import MyFilesDialog
+        MyFilesDialog(self).exec()
+
     def _pick_folder(self):
         if not self.chat:
             return
@@ -1020,6 +1029,7 @@ class Main(QWidget):
         self.mode.setEnabled(up and not self.aside)  # not while a model has this screen: it could click it
         self.composer.setVisible(up)
         self.folder.setVisible(up and not self.guest)
+        self.my_files.setVisible(up and bool(self.guest) and getattr(self, "has_box", False))
         self.watch.setVisible(up and not self.guest)
         self.team.setEnabled(up and name == "idle")
         self.small.setVisible(up and not self.guest and not self.local)   # on the machine itself the step panel does this job

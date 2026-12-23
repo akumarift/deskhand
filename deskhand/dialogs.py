@@ -676,3 +676,108 @@ class FolderDialog(QDialog):
         it = self.list.currentItem() if self.list.selectedItems() else None
         self.chosen = it.data(Qt.UserRole) if it else self.path
         self.accept()
+
+
+class MyFilesDialog(QDialog):
+    """For a person with a computer of their own on the machine: what is in their folder there, with a way to
+    fetch a file to this computer and to add one from it."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win, self.path, self.parent_path, self.rows = win, "", "", []
+        self.setWindowTitle(f"My files on {win.where}")
+        self.resize(680, 540)
+        self.where = label("", "muted")
+        self.list = QListWidget()
+        self.list.setObjectName("folders")
+        self.list.itemActivated.connect(self._open)
+        self.news = label("", "muted")
+        self.up = button("↑  Up", "", lambda: self.go(self.parent_path))
+        top, foot = QHBoxLayout(), QHBoxLayout()
+        top.addWidget(self.up)
+        top.addWidget(self.where, 1)
+        top.addWidget(button("Refresh", "", lambda: self.go(self.path)))
+        foot.addWidget(button("Add a file from this computer…", "", self._put))
+        foot.addStretch()
+        foot.addWidget(button("Save to this computer…", "go", self._get))
+        foot.addWidget(button("Close", "", self.accept))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(label("This is your own folder on that machine. The model works on these files when you ask "
+                            "it to. Double-click a folder to open it; choose a file and save it to this computer, or "
+                            "add one from here (25 MB at most each way).", "muted"))
+        lay.addLayout(top)
+        lay.addWidget(self.list, 1)
+        lay.addWidget(self.news)
+        lay.addLayout(foot)
+        self.go("")
+
+    def go(self, path):
+        self.news.setText("Reading…")
+        self.win.ask("my_files", lambda r: (self.win.warn.hide(), self._fill(r)), path=path or "")
+
+    @staticmethod
+    def _size(n):
+        return f"{n} bytes" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} MB"
+
+    def _fill(self, r):
+        if r.get("error"):
+            return self.news.setText(r["error"])
+        self.path, self.parent_path, self.rows = r["path"], r.get("parent", ""), r.get("rows", [])
+        self.where.setText(self.path)
+        self.up.setEnabled(bool(self.parent_path))
+        self.list.clear()
+        for row in self.rows:
+            it = QListWidgetItem(("📁  " if row["dir"] else "      ") + row["name"] + ("" if row["dir"] else f"   ·   {self._size(row['size'])}"))
+            it.setData(Qt.UserRole, row)
+            self.list.addItem(it)
+        self.news.setText(f"{len(self.rows)} entries." if self.rows else "Nothing here yet.")
+
+    def _picked(self):
+        it = self.list.currentItem() if self.list.selectedItems() else None
+        return it.data(Qt.UserRole) if it else None
+
+    def _open(self, it):
+        row = it.data(Qt.UserRole)
+        if row["dir"]:
+            self.go(self.path.rstrip("/") + "/" + row["name"])
+
+    def _get(self):
+        row = self._picked()
+        if not row or row["dir"]:
+            return self.news.setText("Choose a file first.")
+        to, _ = QFileDialog.getSaveFileName(self, "Save to this computer", row["name"])
+        if not to:
+            return
+        self.news.setText("Fetching…")
+
+        def got(r):
+            if r.get("error"):
+                return self.news.setText(r["error"])
+            import base64
+            try:
+                with open(to, "wb") as f:
+                    f.write(base64.b64decode(r["data"]))
+                self.news.setText(f"Saved as {to}.")
+            except OSError as e:
+                self.news.setText(f"Not saved: {e.strerror or e}")
+        self.win.ask("my_file", lambda r: (self.win.warn.hide(), got(r)), path=self.path.rstrip("/") + "/" + row["name"])
+
+    def _put(self):
+        name, _ = QFileDialog.getOpenFileName(self, "Add a file from this computer")
+        if not name:
+            return
+        import base64
+        import os
+        try:
+            if os.path.getsize(name) > 25_000_000:
+                return self.news.setText("That file is larger than 25 MB.")
+            with open(name, "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        except OSError as e:
+            return self.news.setText(f"That file could not be read: {e.strerror or e}")
+        self.news.setText("Sending…")
+        self.win.ask("put_file", lambda r: (self.win.warn.hide(), self.news.setText(r["error"]) if r.get("error")
+                                            else (self.go(self.path), self.news.setText(f"Added as {r.get('name', '')}."))),
+                     name=os.path.basename(name), data=data, path=self.path)

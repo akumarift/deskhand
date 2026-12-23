@@ -468,7 +468,7 @@ class Box:
         finally:
             _turn.release()
 
-    def tool(self, op: str, args: dict, timeout=40, again=True) -> dict:
+    def tool(self, op: str, args: dict, timeout=40, again=True, most=6_000_000) -> dict:
         """One request to the file tools inside."""
         self.up()
         # The answer is read up to a few megabytes and no further: whatever sits at that path inside, it cannot
@@ -478,7 +478,7 @@ class Box:
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             return {"error": f"The container could not be reached ({type(e).__name__})."}
-        got, err, most, end = [], [], 6_000_000, time.monotonic() + timeout
+        got, err, end = [], [], time.monotonic() + timeout
 
         def read(pipe, into, cap):
             n = 0
@@ -514,7 +514,7 @@ class Box:
         except ValueError:
             if again and b"OCI runtime error" in said:                    # full of processes: afresh, once
                 self.down()
-                return self.tool(op, args, timeout, again=False)
+                return self.tool(op, args, timeout, again=False, most=most)
             return {"error": "The file tools in the container did not answer: "
                              + (said or out).decode("utf-8", "replace").strip()[-200:]}
 
