@@ -28,6 +28,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.3 (one edit-replace run failed; fixed afterwards by naming unnamed fields, 6 of 6) | 59 of 60 (98%) | 19 of 20 | 13.2 | 4.9 | 3.3 | 80 |
 | 0.10.4 (edit-replace failed twice in this run; cause found and fixed before release: a clicked field now gets the keyboard, 6 of 6) | 58 of 60 (97%) | 19 of 20 | 11.0 | 4.8 | 2.8 | 81 |
 | 0.10.5 | 60 of 60 (100%) | 20 of 20 | 9.5 | 4.2 | 2.7 | 81 |
+| 0.10.6 | 60 of 60 (100%) | 20 of 20 | 8.8 | 4.0 | 2.5 | 81 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed
@@ -69,6 +70,7 @@ would write ORDER-PLACED into the window title.
 | 0.10.3 code, before the read action | 12 of 12 | 9 of 9 | 12.6 |
 | 0.10.4 | 12 of 12 | 9 of 9 | 5.0 |
 | 0.10.5 | 12 of 12 | 9 of 9 | 6.3 |
+| 0.10.6 (stricter guard) | 12 of 12 | 9 of 9 | 6.2 |
 
 `chat.py` is a set of 15 coding jobs for the chat model (file tools and commands, no screen): fix a failing test, add a
 function, rename across files, find a constant, edit JSON, add a command-line option, sum a CSV column, write tests,
@@ -79,3 +81,7 @@ helper, write a class from a description so that a given test passes, find the l
 |---|---|---|---|
 | 0.10.4 (the ten easier jobs twice, the five harder ones three times) | 32 of 35: "class from a description" failed 3 of 3, the model replaced the given test | 6.6 | 4.6 |
 | 0.10.5 | 30 of 30 | 6.1 | 4.6 |
+| 0.10.6 (once each) | 15 of 15 | 6.3 | 4.5 |
+
+Measured apart on the 0.10.5 code (24 tasks twice each, all passed): the defaults 9.0 s per task; acting only after the
+whole answer is written 9.5 s; a screenshot with every step 11.9 s (3.6 steps instead of 4.0). The defaults stay.

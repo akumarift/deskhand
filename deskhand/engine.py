@@ -101,6 +101,7 @@ class Viewer:
         self.gone = False
         self.guest, self.known = None, False     # None: the owner. A name: that guest, for good.
         self.id, self.calls, self.hands = uuid.uuid4().hex[:8], {}, None    # for work on this window's own computer
+        self.seq = itertools.count(1)            # one numbering for all requests to this window, whoever sends them
         threading.Thread(target=self._write, daemon=True).start()
 
     def send(self, msg):
@@ -120,7 +121,7 @@ class RemoteDesktop:
     can_read_mouse = True
 
     def __init__(self, viewer):
-        self.v, self._n = viewer, itertools.count(1)
+        self.v, self._n = viewer, viewer.seq
         info = self._call("info", limit=20)
         self.size, self.left, self.top = tuple(info["size"]), info["left"], info["top"]
         self.os = str(info.get("os") or "Windows")
@@ -493,7 +494,6 @@ class Engine:
             self.cfg.save()
         self.lib, self.lock = Library(self.cfg), threading.RLock()
         self.viewers, self.desktop = [], None
-        self._relay = itertools.count(10 ** 9)          # numbers for requests passed on by op_hands
         self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
         self.quiet_since, self.sides = time.monotonic(), {}
@@ -773,11 +773,21 @@ class Engine:
         """Pass one request to the computer another window runs on, and give back its answer. For the task set
         that measures work on that computer (tools/bench). That window still decides: it refuses unless its
         owner switched "On: this PC" on there, and commands unless they allowed those."""
+        # Off unless switched on for a while by a file in Deskhand's own (protected) folder, which the task set
+        # writes when it starts: this way in asks nobody, shows no panel and knows no trading rule of its own.
+        try:
+            until = float((data_dir() / "relay.on").read_text().strip())
+        except (OSError, ValueError):
+            until = 0.0
+        if time.time() > until:
+            raise ModelError("The test relay is switched off.")
+        if self.screen_job is not None:
+            raise ModelError("A chat is using a screen right now. The relay waits for it to finish.")
         target = next((x for x in self.viewers if x.id == host and not x.gone and x.guest is None and x is not v), None)
         if target is None:
             raise ModelError("No such window is connected.")
         desk = RemoteDesktop.__new__(RemoteDesktop)
-        desk.v, desk._n = target, self._relay
+        desk.v, desk._n = target, target.seq
         return {"result": desk._call(str(do), limit=min(float(limit), 200), **(a if isinstance(a, dict) else {}))}
 
     def op_hands_done(self, v, n, ok=False, result=None, error="", **_):

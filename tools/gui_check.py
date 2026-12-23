@@ -85,6 +85,7 @@ def t_edit_with_allow():
     return "asked, file unchanged until Allow, then changed"
 
 def t_two_chats():
+    fresh()                                               # not in the chat of the step before: its folder and its file tools made this one unsteady
     first = win.chat["id"]
     QTest.keyClicks(win.input, "Write 300 words about lighthouses."); QTest.mouseClick(win.go, Qt.LeftButton)
     wait(lambda: win.state["name"] == "thinking", 30, "first chat works")

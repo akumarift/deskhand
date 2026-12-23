@@ -1,5 +1,15 @@
 # Changes
 
+## 0.10.6
+From an independent review of the safety rules of the last releases. Every point below was a way round a rule.
+- Trading windows, stricter. Only what is known to be harmless is done there: a control is pressed only if the window names it and the name is not an order or money word (the list of such words is longer, and "buy" and "sell" count anywhere in a name); a click by position is done only where it lands on such a control, no longer on unnamed parts of the page; sliders, switches and tick boxes are not worked; Tab is not pressed and text containing Tab or Enter is not typed (they reach and press a button); arrow keys and the wheel are refused on a number box. One action per answer there, each judged with a fresh look.
+  - A desktop without a list of controls is covered through the window title (it used to be not covered at all); with a trading window open behind another, clicks by position are refused; once a trading window was open in a job, windows called "Order Ticket" or "Confirm…" count as trading; commands that press keys or buttons are not run while one is open.
+  - Still not covered: a trading page whose window title does not name the platform, a desktop that gives neither list nor titles, and commands that talk to a broker directly.
+- Commands on the PC: Deskhand's own folder and settings are protected however the path is spelled; the browser rule wants Deskhand's profile as the profile the browser starts with (naming the folder somewhere in the command was enough), and knows more browser names; documents and bare addresses handed to "start" are refused; encoded commands, Invoke-Expression and the commands that list saved passwords are refused.
+- The way the task set reaches the PC (engine request "hands") is off unless the task set has switched it on for its run, by a file in Deskhand's protected folder, and waits while a chat uses a screen.
+- An existing file may be overwritten whole only if the chat has read it as it is now: one the owner changed since is read again first.
+- Requests to another computer are numbered once per window, so a late answer to an old request cannot be taken for a new one.
+
 ## 0.10.5
 - The chat model cannot overwrite a file that is already there without having read it in that chat: write_file refuses and says to read it first. Found with a new set of 15 coding jobs: asked to write a class "so that the given test passes", the model wrote a test file of its own over the owner's, three times out of three; a rule in its instructions alone did not stop it. It is also told that an existing test is the owner's measure and is not to be changed to make it pass. The coding set: 30 of 30, 6 s per job.
 - Screen work is quicker between the actions of one answer, and after a command it neither waits for the screen to change nor sends a screenshot (the command's output is the answer). The Linux screen set: 60 of 60 at 9.5 s per task (0.10.4: 11.0 s; 0.10.2: 13.3 s), wasted steps 0.12 per task.

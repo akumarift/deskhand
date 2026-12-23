@@ -100,6 +100,7 @@ class _Turn:
     seen: int = 0               # how many of its actions were taken up
     last: int | None = None     # how many it has in all, once the answer is complete
     acted: bool = False
+    renumbered: bool = False    # the list changed during this answer: its numbers no longer count, only exact names
     command: bool = False       # it ran a command: those change nothing on the screen and that is fine
     over: bool = False          # nothing more of this answer is done
     bad: Exception | None = None
@@ -502,6 +503,13 @@ class Agent(Control):
             return
         try:
             a = one(obj, thought, self.commands, self.listed)
+            if turn.renumbered and "id" in a.args:
+                said = _plain(a.args.get("target", ""))
+                named = [it for it in self.view["items"] if said and _plain(it["name"]) == said and it["kind"] != "text"]
+                if len(named) != 1 or a.name == "fill" and named[0]["kind"] != "field":
+                    turn.over = True                     # not sure which control it means now: it looks again
+                    return
+                a = Action(a.name, {**a.args, "id": named[0]["id"]}, a.thought)
             if a.points() and not turn.picture:          # a position without a picture: it gets the picture, and asks again
                 self._picture = turn.over = True
                 self.past.append(_Past("You gave a position without having a screenshot, so nothing was done.",
@@ -553,12 +561,16 @@ class Agent(Control):
             turn.begin = (2.0 if action.name in ("type", "fill", "click", "double_click", "window") else
                           0.0 if action.name == "run_command" else 0.8)     # a command's result is its text; a window it opens is waited for apart
         turn.command = turn.command or action.name == "run_command"
-        self._shifted = False
+        self._shifted = None
         done = self._perform(step, first=i == 0)
         if self._shifted:
-            turn.over = True                             # the list changed under its feet: look again first
+            # The list was read again and is not the same any more: the numbers the model still holds are old.
+            # What it names exactly and unmistakably is found in the new list; anything else waits for a new look.
+            self.view, turn.renumbered = self._shifted, True
         if action.name == "click" and action.args.get("kind") in ("dropdown", "menu"):
             turn.over = True                             # it opens a list of choices: that has to be seen before the next click
+        if getattr(self, "_trading_seen", False):
+            turn.over = True                             # in and around trading windows: one action, then a fresh look
         if getattr(self, "_halt", ""):
             turn.result, turn.over = (False, self._halt), True
         if done and action.name in ("right_click", "scroll", "drag"):
@@ -771,13 +783,34 @@ class Agent(Control):
         return True
 
     def _guarded(self, a):
-        title = None
+        """The owner's standing rules (guard.py). Works from the list of controls; without one, from the window
+        titles alone, where this desktop can tell them."""
+        view, title = self.view, None
+        if view is None:
+            view = self._bare_view()
         if a.name in ("type", "key") and self.controls:
             try:
                 title = (self.controls.keyboard() or {}).get("title")
             except Exception:
                 title = None
-        return guard.refuse(a.name, a.args, self.view, title, getattr(self.cfg, "trading", ()))
+        extra = getattr(self.cfg, "trading", ())
+        if any(guard.trading(t, extra) for t in [title or "", (view or {}).get("title", ""), *(view or {}).get("others", ())]):
+            self._trading_seen = True
+        return guard.refuse(a.name, a.args, view, title, extra, getattr(self, "_trading_seen", False))
+
+    def _bare_view(self):
+        """No list of controls on this desktop: at least the titles of the open windows, where they can be had
+        (this machine's own X11 screen). Without even those the trading rule cannot be enforced here, only told."""
+        if getattr(self.desktop, "os", "") or type(self.desktop).__name__ not in ("Desktop", "Watched"):
+            return None
+        try:
+            from .elements import XWindows
+            self._xw = getattr(self, "_xw", None) or XWindows()
+            wins = [w for w in self._xw.all() if w.get("title") and "deskhand" not in (w.get("cls") or "").lower()]
+            front = next((w["title"] for w in wins if w.get("active")), "")
+            return {"title": front, "items": [], "others": [w["title"] for w in wins if not w.get("active")]}
+        except Exception:
+            return None
 
     def _titles(self):
         v = self._list() if self.controls else None
@@ -868,7 +901,7 @@ class Agent(Control):
             now = self._list() or {}
             # reading the list again numbers it again: if it is not the same list, the numbers the model still
             # holds for its next actions are no longer good
-            self._shifted = [(i["kind"], i["name"]) for i in now.get("items", ())] != shape
+            self._shifted = now if now.get("items") and [(i["kind"], i["name"]) for i in now["items"]] != shape else None
             same = [i for i in now.get("items", ()) if i["kind"] == "field" and i["name"] == field["name"]]
             if not same or any(want in " ".join(i.get("value", "").split()) for i in same):
                 return                                 # it arrived, or the field is gone (the text did something)

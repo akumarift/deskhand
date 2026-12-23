@@ -64,10 +64,12 @@ def browser_folder():
 
 
 def command_refusal(command, places=None, home=None, own=None) -> str:
-    """Why a command from a model is not run here ("" = fine): it names a protected place, or it starts a
-    browser on the owner's own profile. Words are compared without regard to case or the kind of slash. This
-    stops the plain cases; it is no fence against a model that hides a path, which is why every command is
-    shown and, in the asking modes, needs the owner's Allow."""
+    """Why a command from a model is not run here ("" = fine): it names a protected place or Deskhand's own
+    folder, reads saved passwords, hides what it runs, starts a browser on the owner's own profile, or hands a web
+    address or page to the system to open. Words are compared without regard to case or the kind of slash.
+
+    This stops the plain cases. It is no fence against a model that builds a path or an address out of pieces,
+    which is why every command is shown and, in the asking modes, needs the owner's Allow."""
     import re
     from pathlib import Path
     home = Path(home) if home else Path.home()
@@ -75,6 +77,7 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
     def flat(s):
         return str(s).replace("\\", "/").lower()
     text = flat(command)
+    folder = str(own or browser_folder())
     for p in (protected_here() if places is None else places):
         names = {flat(p)}
         if flat(p).startswith(flat(home).rstrip("/") + "/"):
@@ -86,18 +89,29 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
         if any(n and n in text for n in names):
             return (f"Not run: this command names {p}, which is protected on this computer. You may not read or "
                     "change it. Do not look for another way in. Say so if the task needs it.")
-    if re.search(r"(?<![\w-])(%s)(\.exe)?(?![\w-])" % "|".join(BROWSERS), text) or "google-chrome" in text:
-        folder = str(own or browser_folder())
-        if flat(folder) not in text:
+    # Deskhand's own folder and files, however the path to them is spelled ($env:APPDATA\deskhand\viewer.json):
+    # who may work on this computer is written there. Its browser folder is the one exception.
+    if re.search(r"(?<![\w.-])deskhand/(?!browser)", text.replace(flat(folder), "")) or \
+            re.search(r"viewer\.json|engine\.json|memory\.json|slot-b\.key|signing\.key", text):
+        return "Not run: Deskhand's own folder and settings are protected on this computer."
+    if re.search(r"-e(nc|ncodedcommand|c)\b|invoke-expression|\biex\b|cmdkey|vaultcmd|key=clear|consolehost_history|"
+                 r"credentialmanager|get-storedcredential|dpapi|protecteddata", text):
+        return ("Not run: commands that hide what they run, or that read saved passwords, are not run on this computer. "
+                "Write the command out plainly.")
+    browser = re.search(r"(?<![\w])(google-)?(chrome|chromium|msedge|microsoft[- ]?edge|brave|vivaldi|opera|firefox|iexplore)", text)
+    if browser:
+        # the folder has to be the profile the browser is started with, not merely somewhere in the command
+        ours = re.search(r"(--user-data-dir=|-profile\s+)[\"']?" + re.escape(flat(folder)), text)
+        if not ours or "--profile-directory" in text:
             return ("Not run: a browser may only be started in Deskhand's own profile, never the owner's. Start it "
                     f'with the profile folder {folder} (Chrome, Edge, Brave: the argument --user-data-dir="{folder}"; '
                     "Firefox: -profile and that folder).")
-    # An address or a web page handed to "start" opens the owner's default browser, with their logins.
+    # An address, a page or a document handed to "start" opens the owner's default browser, with their logins.
     opens = re.search(r"start-process|\bstart\b|\bsaps\b|explorer|invoke-item|\bii\b|rundll32|process\]::start|shellexecute|"
-                      r"xdg-open|\bopen\b|gio open", text)
-    page = re.search(r"https?://|\bwww\.|\.html?\b|\.url\b|\.mht", text)
-    if "microsoft-edge:" in text or (opens and page and flat(own or browser_folder()) not in text):
-        folder = str(own or browser_folder())
+                      r"wscript\.shell|shell\.application|xdg-open|\bopen\b|gio open", text)
+    page = re.search(r"https?://|\bwww\.|\.html?\b|\.url\b|\.mht|\.pdf\b|\.svg\b|\.xhtml\b|shell:appsfolder|"
+                     r"\b[\w-]+\.(com|org|net|io|co\.uk|uk|de|fr|app|dev|ai)\b(?!\.)", text)
+    if "microsoft-edge:" in text or (opens and page and not browser):
         return ("Not run: this would open a web page in the owner's own browser. Open pages only in a browser started "
                 f'with Deskhand\'s own profile folder (--user-data-dir="{folder}").')
     return ""
@@ -177,7 +191,8 @@ class Hands:
 
     def run(self, command, limit=120):
         """One command from a model, on this computer: PowerShell on Windows, bash elsewhere. Only after the
-        owner allowed commands here; the engine has already asked for this one where the mode says so."""
+        owner allowed commands here. A job asks the owner for each command where the mode says so before it
+        gets here; the test relay (engine op "hands") does not, which is why that relay is off unless switched on."""
         import subprocess
         if not self.commands:
             raise DesktopError("The owner has not allowed commands on that computer.")

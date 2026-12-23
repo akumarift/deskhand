@@ -1030,12 +1030,14 @@ def test_trading_windows_are_read_only_whatever_the_mode():
     view = {"title": "BTCUSD 97,000 — TradingView", "items": items, "others": []}
     no = lambda name, **a: bool(guard.refuse(name, a, view))
     assert no("click", id=1) and not no("click", id=2) and no("fill", id=4, text="1") and not no("fill", id=3, text="ETH")
-    assert no("click", x=110, y=110, target="chart") and not no("click", x=900, y=600, target="chart")     # by position: what is there counts
+    assert no("click", x=110, y=110, target="chart") and no("click", x=900, y=600, target="chart")         # by position: only onto a named, harmless control
+    assert not no("click", x=210, y=110, target="Positions tab")
     assert no("click", x=900, y=600, target="Sell button") and no("drag", x=1, y=1, x2=2, y2=2) and no("right_click", x=900, y=600)
     assert no("key", keys="enter") is False and no("key", keys="shift+b") and not no("key", keys="down") and not no("type", text="ETH")
+    assert no("key", keys="tab") and no("type", text="ETH\t\t \n")                                  # Tab and Enter reach and press a button
     items[2]["flags"] = []
     assert no("type", text="1") and no("key", keys="enter")               # no calm field has the keyboard
-    assert no("click", x=5, y=5) is False and bool(guard.refuse("click", {"x": 5, "y": 5}, {"title": "MetaTrader 5", "items": []}))
+    assert no("click", x=5, y=5) and bool(guard.refuse("click", {"x": 5, "y": 5}, {"title": "MetaTrader 5", "items": []}))
     assert not guard.refuse("click", {"id": 1}, {"title": "Shop — Firefox", "items": items})      # elsewhere "Buy" is a button like any other
     assert guard.refuse("click", {"id": 1}, {"title": "My Broker", "items": items}, extra=["my broker"])
 
@@ -1162,3 +1164,58 @@ def test_a_file_that_is_there_is_read_before_it_is_overwritten(tmp_path):
     assert tools[0]["status"] == "failed" and "have not read it" in tools[0]["result"]            # unseen: not overwritten
     assert [t["status"] for t in tools[1:]] == ["ok", "ok", "ok"]                                 # a new file, and one it has read
     assert (tmp_path / "test_x.py").read_text() == "replaced on purpose\n" and (tmp_path / "new.py").exists()
+
+
+def test_what_the_review_of_the_trading_guard_found():
+    from deskhand import guard
+    it = lambda i, kind, name, flags=(), box=None: {"id": i, "kind": kind, "name": name, "value": "", "flags": list(flags), "box": box or [i * 50, 0, 40, 20]}
+    items = [it(1, "button", "Yes"), it(2, "button", "BuyMarket"), it(3, "slider", "Leverage"), it(4, "item", "100%"), it(5, "tab", "News"),
+             it(6, "field", "Quantity", ["focused"]), it(7, "checkbox", "One-click"), it(8, "button", "Zoom in"), it(9, "button", "Max")]
+    view = {"title": "Kraken Pro", "items": items, "others": []}
+    no = lambda name, view=view, **a: bool(guard.refuse(name, a, view))
+    assert all(no("click", id=i) for i in (1, 2, 3, 4, 7, 9)) and not no("click", id=5) and not no("click", id=8)
+    assert no("key", keys="up") and no("scroll", x=310, y=5, direction="up", amount=1)        # a focused number box: arrows and the wheel change it
+    assert not no("scroll", x=2000, y=900, direction="down", amount=3)                       # the chart may be scrolled
+    # no list of controls at all (a desktop without one): the title alone still closes the window to clicks and keys
+    bare = {"title": "Binance", "items": [], "others": []}
+    assert no("click", view=bare, x=10, y=110, target="Buy") and no("key", view=bare, keys="enter") and no("drag", view=bare, x=1, y=1, x2=2, y2=2)
+    assert guard.refuse("click", {"x": 1, "y": 1}, None) == ""                                 # no title either: nothing to go by (said in the README)
+    # a trading window open behind another one: no clicks by position, and no commands that press keys
+    behind = {"title": "Untitled - Notepad", "items": items[4:5], "others": ["BTCUSD - Binance"]}
+    assert no("click", view=behind, x=500, y=500, target="Buy Market") and not no("click", view=behind, id=5)
+    assert no("run_command", view=behind, command='[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")') and not no("run_command", view=behind, command="dir")
+    # once a trading window was seen in a job, its order ticket counts as one although its title does not say so
+    ticket = {"title": "Order Ticket", "items": [it(1, "button", "Transmit")], "others": []}
+    assert not guard.refuse("click", {"id": 1}, ticket) and guard.refuse("click", {"x": 5, "y": 5}, ticket, seen=True)
+    assert guard.trading("Order Confirmation Dialog", seen=True) and not guard.trading("Order of the Phoenix - Notepad")
+
+
+def test_what_the_review_of_the_command_rules_found():
+    from deskhand.hands import command_refusal as r
+    own = r"C:\Users\k\AppData\Local\Deskhand\browser"
+    k = dict(places=[r"C:\Users\k\.ssh", r"C:\Users\k\AppData\Roaming\deskhand"], home=r"C:\Users\k", own=own)
+    for bad in (r"gc $env:APPDATA\deskhand\viewer.json", r"cd $env:APPDATA; gc deskhand\settings.json",      # Deskhand's own settings
+                f"chrome https://x # {own}", f"msedge --profile-directory=Default; echo {own}",              # the folder only mentioned
+                "iexplore https://x", "brave-browser https://x", "firefox-esr https://x", 'start "C:\\x\\Microsoft Edge.lnk"',
+                '(New-Object -ComObject WScript.Shell).Run("https://x")', "start bing.com/search", "start report.pdf",
+                "cmdkey /list", "netsh wlan show profile x key=clear", "powershell -enc AAAA", "iex (gc x.ps1)"):
+        assert r(bad, **k), bad
+    for fine in ("Start-Process calc", "Start-Process ms-settings:display", r"code C:\dh-test\proj", "Start-Process notepad notes.txt",
+                 f"Start-Process chrome '--user-data-dir=\"{own}\"','--force-renderer-accessibility','https://bbc.co.uk/weather'",
+                 "Invoke-WebRequest https://example.com/f.zip -OutFile f.zip", "git clone https://github.com/a/b"):
+        assert not r(fine, **k), fine
+
+
+def test_a_file_changed_since_it_was_read_is_read_again(tmp_path):
+    from deskhand.chat import ChatAgent
+
+    class C:
+        model, native_tools = Spec("a|b", "m", "u", "ollama", label="M"), True
+    class H(Hooks):
+        def add(self, it): return 0
+    a = ChatAgent([], tmp_path, C(), C(), None, Settings(mode=ASK_NEVER), H())
+    f = tmp_path / "notes.txt"; f.write_text("one\n")
+    assert not a._seen("notes.txt")
+    a._saw("notes.txt"); assert a._seen("notes.txt")
+    time.sleep(0.02); f.write_text("the owner changed it\n")
+    assert not a._seen("notes.txt")

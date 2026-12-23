@@ -251,11 +251,12 @@ class ChatAgent(Control):
         try:
             a = it["args"] = check(name, args)
             it["label"] = label(name, a)
-            if name == "write_file" and self.files.path(a["path"]).is_file() and self.files.path(a["path"]) not in self._known():
+            if name == "write_file" and self.files.path(a["path"]).is_file() and not self._seen(a["path"]):
                 # Found by measuring: asked to write a class "so that test_x.py passes", the model wrote a
                 # test_x.py of its own over the owner's without ever looking at it.
-                raise ToolError("Not written: this file already exists and you have not read it in this chat. Read it "
-                                "first. Then use edit_file for a change, or write_file if it really is to be replaced.")
+                raise ToolError("Not written: this file already exists and you have not read it as it is now in this "
+                                "chat. Read it first. Then use edit_file for a change, or write_file if it really is to "
+                                "be replaced.")
             if name in ("write_file", "edit_file"):
                 *planned, it["diff"] = self.files.plan(name, a)
             if name == "run_command" and (why := shell.refusal(a["command"], self.files.locked_roots)):
@@ -281,11 +282,11 @@ class ChatAgent(Control):
             if name in READERS:
                 it["result"] = getattr(self.files, name)(**a)
                 if name == "read_file":
-                    self._known().add(self.files.path(a["path"]))
+                    self._saw(a["path"])
             elif planned:
                 self.files.apply(*planned)
                 it["result"] = "Done."
-                self._known().add(self.files.path(a["path"]))
+                self._saw(a["path"])
             elif name == "run_command":
                 it["result"] = shell.run(a["command"], self._stop_flag.is_set, self.files.root, locked=self.files.locked_roots,
                                          started=self.started)
@@ -306,17 +307,22 @@ class ChatAgent(Control):
             it["status"], it["result"] = "failed", str(e)
         self.hooks.change(i)
 
-    def _known(self) -> set:
-        """The files this chat has read or written: only those may be overwritten whole."""
-        if not hasattr(self, "_read"):
-            self._read = set()
-            for it in self.items:                    # also in earlier messages of the same chat
-                if it.get("t") == "tool" and it.get("status") == "ok" and it.get("name") in ("read_file", "write_file", "edit_file"):
-                    try:
-                        self._read.add(self.files.path((it.get("args") or {}).get("path", "")))
-                    except Exception:
-                        pass
-        return self._read
+    def _saw(self, path):
+        """This chat has read or written the file as it is now."""
+        f = self.files.path(path)
+        try:
+            self.__dict__.setdefault("_read", {})[f] = f.stat().st_mtime_ns
+        except OSError:
+            pass
+
+    def _seen(self, path) -> bool:
+        """Has this chat read the file, and is it still as it was then? Only then may it be overwritten whole.
+        (A file read long ago and changed by the owner since has to be read again.)"""
+        f = self.files.path(path)
+        try:
+            return self.__dict__.get("_read", {}).get(f) == f.stat().st_mtime_ns
+        except OSError:
+            return False
 
     def _replan(self, args):
         """A plan that is already on the page since the owner's last message is updated where it stands (one list

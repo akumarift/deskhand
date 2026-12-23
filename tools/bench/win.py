@@ -284,6 +284,15 @@ class H(Hooks):
 def main():
     if not force and os.path.exists(STAMP) and time.time() - os.path.getmtime(STAMP) < 3600:
         return say("Not run: the Windows set ran less than an hour ago.")
+    relay = data_dir() / "relay.on"                    # the engine passes requests on only while this says so
+    relay.write_text(str(time.time() + 1800))
+    try:
+        return run()
+    finally:
+        relay.unlink(missing_ok=True)
+
+
+def run():
     e = Engine()
     pc = None
     for v in e.ask("viewers")["viewers"]:
