@@ -31,7 +31,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - Trading is read-only: in a broker's, exchange's or wallet's window the model may look and read but not press order or money controls, and commands that place orders or send money are refused. See "Staying in control" for what this can and cannot catch.
 
 **Sharing and upkeep**
-- Guests: invite someone to chat with models you choose, and to have pictures made if you allow it. They get no files, no commands, no screen and none of your chats.
+- People: give friends or family an account of their own by invitation. They chat with the models you choose and, if you allow it, have pictures made; each account has its own on/off switch and picture limit, and you see when they were last there. They get no files, no commands, no screen and none of your chats.
 - Updates are offered in the window and installed only if signed with the project's release key.
 - No central server, no account, no telemetry.
 

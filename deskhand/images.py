@@ -21,22 +21,25 @@ class ImageError(Exception):
     pass
 
 
-def allowed(guest: str) -> str:
+def allowed(guest: str, per_hour: int = GUEST_PER_HOUR) -> str:
     """Why this guest has to wait, or ""."""
     now = time.time()
     mine = _made[guest] = [t for t in _made.get(guest, []) if now - t < 3600]
-    if len(mine) >= GUEST_PER_HOUR:
-        return (f"That is {GUEST_PER_HOUR} pictures in the last hour, which is the share a guest gets. "
+    if per_hour <= 0:
+        return "The owner has not given this account any pictures."
+    if len(mine) >= per_hour:
+        return (f"That is {per_hour} pictures in the last hour, which is this account's share. "
                 f"The next one is free in {int((mine[0] + 3600 - now) / 60) + 1} minutes.")
     return ""
 
 
-def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, guest: str = "", limit: float = 900) -> tuple:
+def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, guest: str = "", limit: float = 900,
+         per_hour: int = GUEST_PER_HOUR) -> tuple:
     """(JPEG as base64, a few words about it). Raises ImageError with words for the model and the owner."""
     prompt = " ".join(str(prompt).split())
     if len(prompt) < 3:
         raise ImageError("Say what the picture should show.")
-    if guest and (why := allowed(guest)):
+    if guest and (why := allowed(guest, per_hour)):
         raise ImageError(why)
     w, h = SHAPES.get(str(shape).lower(), SHAPES["square"])
     box, began = {}, time.monotonic()

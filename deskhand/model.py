@@ -77,6 +77,9 @@ class Client:
         self.stats = {}
         self.send_think = model.thinks is not False
         self.native_tools = model.tools is not False
+        # how freely the model words its chat answers; None leaves it to the server (DESKHAND_TEMP is for measuring)
+        t = os.environ.get("DESKHAND_TEMP", "")
+        self.temperature = float(t) if t.replace(".", "", 1).isdigit() else None
 
     def ask(self, system, prompt, jpeg, schema, cancelled, on_text, think=None) -> str:
         """One question with one picture, answered in the given JSON shape."""
@@ -174,6 +177,8 @@ class Client:
             body["chat_template_kwargs"] = {"enable_thinking": bool(think)}
         if limit:
             body["max_tokens"] = limit
+        if not schema and self.temperature is not None:
+            body["temperature"] = self.temperature   # for chat and coding; the server's own setting stays as it is
         if schema:
             body["temperature"] = 0
             if self.use_schema:

@@ -382,9 +382,9 @@ class SettingsDialog(QDialog):
         form.addRow(label("One note per line, under the heading it belongs to. Models save your preferences and what "
                           "they found out, and each chat gets only the notes that fit it. Change, move or delete "
                           "anything here. \"(unused)\" marks notes no chat has needed for a month.", "muted"))
-        form.addRow(label("Guests", "title"))
-        form.addRow(label("Invite friends or family to chat with models on this machine, and nothing else.", "muted"))
-        form.addRow("", button("Guests…", "", lambda: GuestsDialog(win).exec()))
+        form.addRow(label("People", "title"))
+        form.addRow(label("Give friends or family an account of their own: they chat with models on this machine and, if you allow it, have pictures made. Nothing else.", "muted"))
+        form.addRow("", button("People and what they may do…", "", lambda: GuestsDialog(win).exec()))
         box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -429,55 +429,112 @@ class SettingsDialog(QDialog):
 
 
 class GuestsDialog(QDialog):
-    """Who may chat with models on this machine, and the invitations that let them in."""
+    """People: who may use the models on this machine, what each of them may do, and what they have done."""
 
     def __init__(self, win):
         super().__init__(win)
-        self.win = win
-        self.setWindowTitle(f"Guests on {win.where}")
-        self.setMinimumWidth(560)
+        self.win, self.people = win, []
+        self.setWindowTitle(f"People on {win.where}")
+        self.resize(640, 640)
         self.list = QListWidget()
-        self.list.setMaximumHeight(150)
-        self.name = line("", "A name for the guest, for example anna")
+        self.list.setObjectName("folders")
+        self.list.setMinimumHeight(150)
+        self.list.itemSelectionChanged.connect(self._picked)
+        self.on = QCheckBox("May connect")
+        self.images = QCheckBox("May have pictures made")
+        self.per_hour = spin(0, 200, 12, 1, " pictures an hour")
+        self.apply = button("Save changes", "go", self._save)
+        self.about = label("", "muted")
+        self.name = line("", "A name for the new person, for example anna")
         self.out = QPlainTextEdit(readOnly=True)
         self.out.setPlaceholderText("The invitation appears here.")
-        self.out.setMinimumHeight(110)
+        self.out.setMinimumHeight(90)
         self.news = label("", "muted")
-        row, row2 = QHBoxLayout(), QHBoxLayout()
+        row, row2, perms = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
+        perms.addWidget(self.on)
+        perms.addWidget(self.images)
+        perms.addWidget(self.per_hour)
+        perms.addStretch()
+        perms.addWidget(self.apply)
         row.addWidget(self.name, 1)
         row.addWidget(button("Invite", "go", self._invite))
-        row2.addWidget(button("Remove the chosen guest", "", self._remove))
+        row2.addWidget(button("Remove this person", "", self._remove))
         row2.addStretch()
         row2.addWidget(button("Copy invitation", "", self._copy))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 16)
-        lay.setSpacing(12)
+        lay.setSpacing(10)
         lay.addWidget(label(
-            "A guest can chat with the models you ticked \"Guests may chat with this model\" for under Models. "
-            "A guest cannot see your files, run commands, use your screen, change settings or see your chats. "
-            "Their chats are kept on this machine, where you as its owner could read them.", "muted"))
-        lay.addWidget(self.list)
+            "Everyone here has an account of their own on this machine: their own chats, and what you allow them. "
+            "They can chat with the models you ticked \"Guests may chat with this model\" for under Models, and have "
+            "pictures made if you allow that. Nobody here can see your files, run commands, use your screen, change "
+            "settings or see your chats. Their chats are kept on this machine, where you as its owner could read them.",
+            "muted"))
+        lay.addWidget(self.list, 1)
+        lay.addWidget(self.about)
+        lay.addLayout(perms)
+        lay.addLayout(row2)
+        lay.addWidget(label("Add a person", "title"))
         lay.addLayout(row)
         lay.addWidget(self.out)
-        lay.addWidget(label("Send the invitation to your guest privately: whoever has it can chat with your models "
-                            "until you remove the guest. They paste it under \"Add a machine\". Their computer "
-                            "must be able to reach this machine by SSH.", "muted"))
-        lay.addLayout(row2)
+        lay.addWidget(label("Send the invitation privately: whoever has it can use this account until you switch it "
+                            "off or remove it. They paste it under \"Add a machine\" in their own Deskhand. Their "
+                            "computer must be able to reach this machine by SSH.", "muted"))
         lay.addWidget(self.news)
-        win.ask("guests", self._fill)
+        win.ask("guests", lambda r: self._fill(r))
+
+    @staticmethod
+    def _when(t):
+        import time
+        if not t:
+            return "never connected"
+        mins = int((time.time() - t) / 60)
+        return ("connected just now" if mins < 2 else f"last here {mins} minutes ago" if mins < 90
+                else f"last here {mins // 60} hours ago" if mins < 48 * 60 else f"last here {mins // 1440} days ago")
 
     def _fill(self, r):
         if r.get("error"):
             return self.news.setText(r["error"])
+        keep = self._name()
+        self.people = [g if isinstance(g, dict) else {"name": str(g)} for g in r.get("guests", [])]
         self.list.clear()
-        for g in r.get("guests", []):
-            self.list.addItem(g["name"])
+        for g in self.people:
+            here = "connected now" if g.get("here") else self._when(g.get("seen"))
+            state = "" if g.get("on", True) else "  ·  SWITCHED OFF"
+            it = QListWidgetItem(f"{g['name']}   ·   {here}   ·   {g.get('chats', 0)} chats, {g.get('pictures', 0)} pictures{state}")
+            it.setData(Qt.UserRole, g["name"])
+            self.list.addItem(it)
+            if g["name"] == keep:
+                self.list.setCurrentItem(it)
+        self._picked()
+
+    def _name(self):
+        it = self.list.currentItem() if self.list.selectedItems() else None
+        return it.data(Qt.UserRole) if it else ""
+
+    def _picked(self):
+        g = next((g for g in self.people if g["name"] == self._name()), None)
+        for w in (self.on, self.images, self.per_hour, self.apply):
+            w.setEnabled(g is not None and "on" in g)        # an older Deskhand on that machine knows names only
+        if g is None:
+            return self.about.setText("Choose a person to see and change what they may do." if self.people else
+                                      "Nobody has been invited yet.")
+        self.on.setChecked(bool(g.get("on", True)))
+        self.images.setChecked(bool(g.get("images")))
+        self.per_hour.setValue(int(g.get("per_hour", 12)))
+        self.about.setText(f"{g['name']}: invited {str(g.get('added', ''))[:10] or 'earlier'}.")
+
+    def _save(self):
+        if name := self._name():
+            self.win.ask("set_guest", lambda r: (self._fill(r), self.news.setText(r.get("error") or f"Saved for {name}.")),
+                         name=name, change={"on": self.on.isChecked(), "images": self.images.isChecked(),
+                                            "per_hour": self.per_hour.value()})
 
     def _address(self):
         m = self.win.machine.currentData()
         if isinstance(m, dict):
             return m["host"], int(m.get("port") or 22)
-        host, ok = QInputDialog.getText(self, "Address", "The address your guest uses to reach this machine\n"
+        host, ok = QInputDialog.getText(self, "Address", "The address this person uses to reach this machine\n"
                                         "(its name or IP address in your network or VPN):")
         return (host.strip(), 22) if ok and host.strip() else (None, 22)
 
@@ -493,14 +550,13 @@ class GuestsDialog(QDialog):
             self.news.setText(f"{r['invite']['name']} is invited. This invitation is shown only now.")
             self.name.clear()
             self._fill(r)
-        self.win.ask("invite_guest", got, name=self.name.text())
+        self.win.ask("invite_guest", lambda r: got(r), name=self.name.text())
 
     def _remove(self):
-        it = self.list.currentItem()
-        if it:
+        if name := self._name():
             self.out.clear()
-            self.win.ask("remove_guest", self._fill, name=it.text())
-            self.news.setText(f"{it.text()} can no longer connect.")
+            self.win.ask("remove_guest", lambda r: self._fill(r), name=name)
+            self.news.setText(f"{name} can no longer connect.")
 
     def _copy(self):
         from PySide6.QtGui import QGuiApplication

@@ -444,6 +444,9 @@ class GuestSide:
     # ---- what a guest may ask for ---------------------------------------------------------
     def op_hello(self, v, **_):
         ms = self._models()
+        if (g := self.e.person(self.name)) is not None:
+            g["seen"] = int(time.time())
+            self.e.cfg.save()
         return {"version": __version__, "host": socket.gethostname(), "guest": self.name, "chats": self.chats.list(),
                 "state": self.now, "busy": self.job is not None,
                 "settings": {"mode": ASK_ALL, "commands": False, "image_side": 1280, "max_steps": 1, "screen_model": "",
@@ -505,8 +508,9 @@ class GuestSide:
                 raise ModelError("The owner of this machine has not shared a model with you yet." if not self._models()
                                  else "Pick a model first.")
             job = Job(self, c)
+            me = self.e.person(self.name) or {}
             job.agent = ChatAgent(c["items"], self.folder, Client(model), Client(model), None, self.e.cfg, job,
-                                  guest=self.name)
+                                  guest=self.name, guest_images=me.get("images"), guest_per_hour=int(me.get("per_hour", 12)))
             self.job = job
         if c["title"] == "New chat":
             c["title"] = " ".join(text.split())[:60]
@@ -555,9 +559,14 @@ class Engine:
         for v in self.watchers():                 # news about the owner's work never goes to a guest
             v.send(msg)
 
+    def person(self, name):
+        """One guest's account: {"name", "added", "on", "images", "per_hour", "seen"}, or None."""
+        return next((g for g in self.cfg.guests if g.get("name") == name), None)
+
     def side(self, name):
-        """The guest's side of things, as long as the owner still has them on the list."""
-        if name not in [g["name"] for g in self.cfg.guests]:
+        """The guest's side of things, as long as the owner still has them on the list and their account is on."""
+        g = self.person(name)
+        if g is None or g.get("on") is False:
             return None
         if name not in self.sides:
             self.sides[name] = GuestSide(self, name)
@@ -720,8 +729,48 @@ class Engine:
             raise ModelError(f"{model.label} added notes instead of tidying. Nothing was changed.")
         return {"proposal": out}
 
+    def _people(self):
+        """The accounts as the People page shows them: each with what it may do and what it has done."""
+        out = []
+        for g in self.cfg.guests:
+            folder, chats, pictures = data_dir() / "guests" / g["name"] / "chats", 0, 0
+            try:
+                for f in folder.glob("*.json"):
+                    chats += 1
+                    pictures += f.read_text("utf-8", "replace").count('"picture": "')
+            except OSError:
+                pass
+            out.append({"name": g["name"], "added": g.get("added", ""), "on": g.get("on") is not False,
+                        "images": g.get("images", self.cfg.guest_images), "per_hour": int(g.get("per_hour", 12)),
+                        "seen": g.get("seen", 0), "here": any(w.guest == g["name"] for w in list(self.viewers)),
+                        "chats": chats, "pictures": pictures})
+        return out
+
     def op_guests(self, v, **_):
-        return {"guests": self.cfg.guests}
+        return {"guests": self._people()}
+
+    def op_set_guest(self, v, name, change, **_):
+        """Switch one person's account on or off, or change what it may do."""
+        g = self.person(name)
+        if g is None:
+            raise ModelError(f"There is nobody called {name}.")
+        if "on" in change:
+            g["on"] = bool(change["on"])
+        if "images" in change:
+            g["images"] = bool(change["images"])
+        if "per_hour" in change:
+            g["per_hour"] = max(0, min(200, int(change["per_hour"])))
+        self.cfg.save()
+        if g.get("on") is False:                      # shown the door now, not at their next message
+            if side := self.sides.pop(name, None):
+                side.op_stop()
+            for w in list(self.viewers):
+                if w.guest == name:
+                    try:
+                        w.conn.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+        return {"guests": self._people()}
 
     def op_invite_guest(self, v, name, **_):
         name = guests.clean_name(name)
@@ -731,9 +780,10 @@ class Engine:
         if old.exists():                             # chats of an earlier guest of that name are not this one's to read
             old.rename(old.with_name(f"{name}.removed-{int(time.time())}"))
         got = guests.invite(name, Path(__file__).resolve().parent.parent / "run")
-        self.cfg.guests = self.cfg.guests + [{"name": name, "added": got["added"]}]
+        # "images" is left out until the owner sets it for this person: until then the general switch in Settings counts
+        self.cfg.guests = self.cfg.guests + [{"name": name, "added": got["added"], "on": True, "per_hour": 12, "seen": 0}]
         self.cfg.save()
-        return {"invite": got, "guests": self.cfg.guests}
+        return {"invite": got, "guests": self._people()}
 
     def op_remove_guest(self, v, name, **_):
         guests.remove(name)
@@ -747,7 +797,7 @@ class Engine:
                     w.conn.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-        return {"guests": self.cfg.guests}
+        return {"guests": self._people()}
 
     def op_models(self, v, fresh=False, **_):
         return {"models": self.lib.refresh(bool(fresh))}
@@ -1044,8 +1094,11 @@ class Engine:
         if op == "guest":
             # Said once by the guest bridge, before anything from the guest gets through. It cannot be taken
             # back, and a connection that tries it late or with a wrong name is shut out, not let in as owner.
-            ok = not v.known and v.guest is None and self.side(str(req.get("name"))) is not None
-            v.guest, v.known = (str(req.get("name")) if ok else "\0nobody"), True
+            name = str(req.get("name"))
+            ok = not v.known and v.guest is None and self.side(name) is not None
+            off = not v.known and v.guest is None and (self.person(name) or {}).get("on") is False
+            # an account that is switched off keeps its name, so that it is told why nothing works; it still gets nothing
+            v.guest, v.known = (name if ok or off else "\0nobody"), True
             return
         v.known = True
         if v.guest is not None:
@@ -1055,7 +1108,9 @@ class Engine:
             fn = getattr(side, "op_" + op, None) if side and op in GUEST_OPS else None
             if fn is None:
                 if rid is not None:
+                    off = (self.person(v.guest) or {}).get("on") is False
                     v.send({"re": rid, "error": "Guests cannot do that." if side else
+                            "The owner has switched your account off for now." if off else
                             "This invitation is no longer valid. Ask the owner for a new one."})
                 return
         try:

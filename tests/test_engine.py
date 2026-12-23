@@ -668,3 +668,38 @@ def test_the_model_makes_a_picture_and_a_guest_only_when_allowed(chat, painter):
     g.until(lambda e: e.get("ev") == "state" and e.get("name") == "idle", 30)
     assert not (chat.dir / "guest-ran").exists()
     chat.ask("settings", change={"guest_images": False, "image_server": ""}); chat.ask("remove_guest", name="pia")
+
+
+def test_each_person_has_an_account_with_its_own_switches(chat, painter):
+    url, asked = painter
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    chat.ask("settings", change={"image_server": url, "guest_images": False})
+    chat.ask("model_options", id=QWEN, options={"guests": True})
+    chat.ask("invite_guest", name="ravi"); chat.ask("invite_guest", name="mei")
+    people = {g["name"]: g for g in chat.ask("guests")["guests"]}
+    assert people["ravi"]["on"] and people["ravi"]["images"] is False and people["ravi"]["per_hour"] == 12 and people["ravi"]["chats"] == 0
+    call = {"call": ["make_image", {"prompt": "a green kite over a beach, bright day, photo"}]}
+    def asks(g, c):
+        n = len(asked)
+        script(call, {"text": "Done."}); g.ask("send", id=c, text="a kite please")
+        g.until(lambda e: e.get("ev") == "state" and e.get("name") == "idle", 30)
+        return len(asked) - n
+    ravi = Raw({"op": "guest", "name": "ravi"}); ravi.ask("hello", local=True)
+    rc = ravi.ask("new_chat")["chat"]["id"]; ravi.ask("set_chat", id=rc, change={"model": QWEN})
+    mei = Raw({"op": "guest", "name": "mei"}); mei.ask("hello", local=True)
+    mc = mei.ask("new_chat")["chat"]["id"]; mei.ask("set_chat", id=mc, change={"model": QWEN})
+    assert asks(ravi, rc) == 0 and asks(mei, mc) == 0                       # nobody has pictures yet
+    chat.ask("set_guest", name="ravi", change={"images": True, "per_hour": 1})
+    assert asks(ravi, rc) == 1 and asks(mei, mc) == 0                       # Ravi does now, Mei still not
+    assert asks(ravi, rc) == 0                                             # and his share of one an hour is used up
+    assert "share" in json.dumps(ravi.ask("open_chat", id=rc)["chat"]["items"][-2:])
+    people = {g["name"]: g for g in chat.ask("set_guest", name="mei", change={"on": False})["guests"]}
+    assert people["mei"]["on"] is False and people["ravi"]["pictures"] == 1 and people["ravi"]["seen"] > 0
+    time.sleep(0.5)
+    mei2 = Raw({"op": "guest", "name": "mei"})
+    assert "switched your account off" in mei2.ask("hello", local=True).get("error", "")
+    chat.ask("set_guest", name="mei", change={"on": True})
+    mei3 = Raw({"op": "guest", "name": "mei"})
+    assert mei3.ask("hello", local=True).get("guest") == "mei"            # back on: the same invitation works again
+    for n in ("ravi", "mei"): chat.ask("remove_guest", name=n)
+    chat.ask("settings", change={"image_server": ""})

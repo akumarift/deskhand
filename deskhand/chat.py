@@ -122,7 +122,7 @@ class ChatAgent(Control):
     """hooks: like the screen agent's, plus add(item) -> index, change(index), stream(text, thought)."""
 
     def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest="", helpers=None,
-                 screen_os=""):
+                 screen_os="", guest_images=None, guest_per_hour=12):
         super().__init__()
         self.screen_os = screen_os          # set when use_screen works on another computer than this one
         self.items, self.client, self.screen_client = items, client, screen_client
@@ -131,13 +131,17 @@ class ChatAgent(Control):
         self.memory, self.guest = memory, guest
         self.helpers = {} if guest else dict(helpers or {})          # name -> model, for ask_model
         self.started = []                                            # process groups of the commands it ran
+        if getattr(client, "temperature", 0) is None and getattr(cfg, "chat_temperature", -1) >= 0:
+            client.temperature = float(cfg.chat_temperature)     # sent with each request; the server's own setting stays
         pictures = bool(getattr(cfg, "image_server", ""))
         self.names = [n for n in TOOLS if (cfg.commands or n != "run_command")
                       and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")
                       and (n != "use_screen" or screen_client.model.vision is not False)
                       and (n != "make_image" or pictures)]
         if guest:                                # a guest chats; the one tool the owner can give them is pictures
-            self.names = ["make_image"] if pictures and getattr(cfg, "guest_images", False) else []
+            may = getattr(cfg, "guest_images", False) if guest_images is None else guest_images     # their own switch, else the general one
+            self.names = ["make_image"] if pictures and may else []
+        self.guest_per_hour = guest_per_hour
 
     def _left_behind(self):
         """Say so when commands of this turn left programs running: the owner should not find out by accident."""
@@ -323,7 +327,8 @@ class ChatAgent(Control):
                 from . import images
                 try:
                     it["picture"], about = images.make(self.cfg.image_server, a["prompt"], a.get("shape") or "square",
-                                                        self._stop_flag.is_set, guest=self.guest)
+                                                        self._stop_flag.is_set, guest=self.guest,
+                                                        per_hour=self.guest_per_hour)
                 except images.ImageError as e:
                     raise ToolError(str(e)) from None
                 it["result"] = f"The picture is made and shown to the person ({about}). You cannot see it yourself."

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.10.16
+- People. The Guests dialog is now a People page: everyone you invite has an account of their own with a row that shows whether they are connected, when they were last here, and how many chats and pictures they have. Per person: "May connect" (off shuts them out at once and tells them why; on again, the same invitation works), "May have pictures made", and how many pictures an hour. Until you set pictures for a person, the general switch in Settings counts. An account still gets no files, no commands, no screen and none of your chats.
+- Chat answers are worded less freely (temperature 0.6, sent with each request; the model server's own setting is not touched). Measured on 45 coding jobs with the test model: at the server's 1.0, 44 passed at 8.4 s a job and 545 tokens; at 0.7 and 0.3, 45 and 44 passed at 5.5 s and 365 tokens; with the new setting 45 of 45 at 5.9 s. `chat_temperature` in engine.json changes it; below 0 leaves it to the server.
+- Not in this version: a faster image model (a picture still takes about two and a half minutes on the test machine), and separate model lists per person (the models are shared with all accounts or none, under Models).
+
 ## 0.10.15
 - Pictures. With the address of an image model on the machine in Settings ("Picture server"; stable-diffusion.cpp's sd-server or anything else that answers `POST /v1/images/generations`), the chat model can make pictures: you say what you want, it writes the prompt, and the picture appears in the chat with the prompt above it. Click it for full size, or save it. Ask for a change and it writes a changed prompt.
 - Guests can have pictures made too, if you switch that on. It is the only thing a guest can do besides chatting; each guest gets 12 pictures an hour and one picture is made at a time.
