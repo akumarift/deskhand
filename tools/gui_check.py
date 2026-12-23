@@ -75,9 +75,35 @@ def t_chat():
     assert win.fill.isVisible() or win.fill.value() >= 0
     return f"answer '{texts()[-1][:40]}', label '{who}', memory bar {win.fill.value()}%"
 
+def never():
+    """The owner's mode is "Never ask": nothing will ask, and this check does not change the owner's mode."""
+    return win.settings.get("mode") == "ask_never"
+
+def t_folder_browser():
+    os.makedirs(WORK + "/sub-a", exist_ok=True); os.makedirs(WORK + "/.hidden-b", exist_ok=True)
+    seen = {}
+    def drive():
+        d = app.activeModalWidget()
+        if d is None or not hasattr(d, "use"): return QTimer.singleShot(200, drive)
+        end = time.time() + 8
+        while d.list.count() == 0 and time.time() < end: QTest.qWait(100)
+        seen["names"] = [d.list.item(i).text() for i in range(d.list.count())]; seen["news"] = d.news.text()
+        d.list.setCurrentRow(next(i for i, n in enumerate(seen["names"]) if "sub-a" in n)); app.processEvents()
+        seen["button"] = d.use.text(); d.grab().save(f"{OUT}/7-folders.png")
+        QTest.mouseClick(d.use, Qt.LeftButton)
+    QTimer.singleShot(600, drive); QTest.mouseClick(win.folder, Qt.LeftButton)
+    wait(lambda: win.chat.get("folder") == WORK + "/sub-a", 15, "the chosen folder becomes the working folder")
+    assert not any(".hidden-b" in n for n in seen["names"]) and "hidden" in seen["news"], seen
+    done = []; win.ask("set_chat", lambda r: done.append(r), id=win.chat["id"], change={"folder": WORK}); wait(lambda: win.chat.get("folder") == WORK, 10)
+    return f"listed {seen['names']}, button '{seen['button']}', folder set by clicking; {seen['news']}"
+
 def t_edit_with_allow():
     open(WORK + "/gui.txt", "w").write("colour: red\n")
     QTest.keyClicks(win.input, "In gui.txt change red to green."); QTest.mouseClick(win.go, Qt.LeftButton)
+    if never():
+        wait(lambda: win.state["name"] != "idle", 10, "it starts"); wait(lambda: win.state["name"] == "idle", 90, "finishes")
+        assert open(WORK + "/gui.txt").read().strip() == "colour: green"
+        return "the owner's mode is Never ask: not asked (as set), file changed; the Allow button was NOT checked"
     wait(lambda: win.state["name"] == "waiting", 90, "asks before the edit"); assert win.allow.isVisible() and win.skip.isVisible()
     assert open(WORK + "/gui.txt").read() == "colour: red\n"
     shot("2-asking"); QTest.mouseClick(win.allow, Qt.LeftButton)
@@ -182,7 +208,10 @@ def t_notes_and_protection():
     win.ask("memory", lambda r: kept.append(r["listed"])); wait(lambda: kept, 10)
     QTest.keyClicks(win.input, "Remember that for the gui-check project I want British spelling. Save it as a note of kind project.")
     QTest.keyClick(win.input, Qt.Key_Return)
-    wait(lambda: win.state["name"] == "waiting", 90, "asks before keeping a note"); QTest.mouseClick(win.allow, Qt.LeftButton)
+    if never():
+        wait(lambda: win.state["name"] != "idle", 10, "it starts")
+    else:
+        wait(lambda: win.state["name"] == "waiting", 90, "asks before keeping a note"); QTest.mouseClick(win.allow, Qt.LeftButton)
     for _ in range(3):                                   # the model may want one more step (and its Allow) before it is done
         wait(lambda: win.state["name"] in ("idle", "waiting"), 90, "finishes or asks again")
         if win.state["name"] == "idle": break
@@ -220,7 +249,7 @@ def run():
     step("window opens on the real desktop and connects", t_start)
     before = {win.chats.item(i).data(Qt.UserRole) for i in range(win.chats.count())}
     shot("1-start")
-    for name, fn in (("working folder", t_folder), ("type a message, Enter, read the answer", t_chat), ("file edit asks, Allow button works", t_edit_with_allow),
+    for name, fn in (("working folder", t_folder), ("choose the folder by browsing", t_folder_browser), ("type a message, Enter, read the answer", t_chat), ("file edit asks, Allow button works", t_edit_with_allow),
                      ("two chats at the same time", t_two_chats), ("round table with a second model", t_round_table), ("picture with a message", t_picture),
                      ("watch screen, pointer, large view", t_watch), ("Settings and Models dialogs open", t_dialogs),
                      ("Use the screen button and narrow layout", t_screen_button_and_layout), ("notes with kinds, protected files", t_notes_and_protection),
