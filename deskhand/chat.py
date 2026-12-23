@@ -131,9 +131,13 @@ class ChatAgent(Control):
         self.memory, self.guest = memory, guest
         self.helpers = {} if guest else dict(helpers or {})          # name -> model, for ask_model
         self.started = []                                            # process groups of the commands it ran
-        self.names = [] if guest else [n for n in TOOLS if (cfg.commands or n != "run_command")
-                                       and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")
-                                       and (n != "use_screen" or screen_client.model.vision is not False)]
+        pictures = bool(getattr(cfg, "image_server", ""))
+        self.names = [n for n in TOOLS if (cfg.commands or n != "run_command")
+                      and (memory is not None or n not in NOTES) and (self.helpers or n != "ask_model")
+                      and (n != "use_screen" or screen_client.model.vision is not False)
+                      and (n != "make_image" or pictures)]
+        if guest:                                # a guest chats; the one tool the owner can give them is pictures
+            self.names = ["make_image"] if pictures and getattr(cfg, "guest_images", False) else []
 
     def _left_behind(self):
         """Say so when commands of this turn left programs running: the owner should not find out by accident."""
@@ -204,6 +208,9 @@ class ChatAgent(Control):
                 system += "\n- Other models you can consult with ask_model: " + ", ".join(self.helpers) + "."
             if self.guest:
                 system = GUEST.format(name=self.guest)
+                if "make_image" in self.names:
+                    system = system.replace("You have no tools here: you cannot", "You have one tool here, make_image, which "
+                                            "makes a picture from a description you write. Apart from that you cannot")
             elif self.memory is not None:
                 recent = " ".join(it["text"] for it in self.items[-12:] if it["t"] == "user")
                 system += LEARNING.format(notes=self.memory.in_words(recent + " " + str(self.files.root)))
@@ -228,8 +235,8 @@ class ChatAgent(Control):
         # Only the tools offered this turn: a model that calls run_command with commands switched off, or a tool it
         # remembers from elsewhere, gets told so instead of having it carried out.
         text, calls = r.text, [(n if n in self.names else "\0" + str(n), a if isinstance(a, dict) else {}) for _, n, a in r.calls]
-        if self.guest:
-            calls = []                                   # whatever the model asks for, a guest's chat does nothing
+        if self.guest:                               # whatever the model asks for, a guest's chat does nothing but pictures
+            calls = [c for c in calls if c[0] == "make_image" and "make_image" in self.names]
         if not calls and (found := find_call(text, self.names)):
             text, calls = found[0], [found[1:]]
         self.hooks.stream("", "")
@@ -312,6 +319,14 @@ class ChatAgent(Control):
                 it["result"] = self.memory.forget(a["number"])
             elif name == "plan":
                 it["result"] = "The owner sees the plan. Start with the first open step."
+            elif name == "make_image":
+                from . import images
+                try:
+                    it["picture"], about = images.make(self.cfg.image_server, a["prompt"], a.get("shape") or "square",
+                                                        self._stop_flag.is_set, guest=self.guest)
+                except images.ImageError as e:
+                    raise ToolError(str(e)) from None
+                it["result"] = f"The picture is made and shown to the person ({about}). You cannot see it yourself."
             elif name == "use_screen":
                 if str(a["task"]).strip().strip(".").lower() in ("", "nothing", "none", "n/a", "no", "-", "null"):
                     # Seen once in the coding tasks: the job was done, and the model called the screen with "nothing".

@@ -302,7 +302,40 @@ class ToolCard(QFrame):
         lay.addLayout(head)
         lay.addWidget(self.diff)
         lay.addWidget(self.out)
+        # a picture the model had made (make_image): shown in the card, kept with the chat
+        self.pic, self.save = QPushButton(), button("Save picture…", "mini", self._save)
+        self.pic.setObjectName("mini")
+        self.pic.setCursor(Qt.PointingHandCursor)
+        self.pic.setToolTip("Click to see it in full size")
+        self.pic.clicked.connect(self._enlarge)
+        self.pix = QPixmap()
+        lay.addWidget(self.pic, 0, Qt.AlignLeft)
+        lay.addWidget(self.save, 0, Qt.AlignLeft)
         self.refresh(it)
+
+    def _save(self):
+        from PySide6.QtWidgets import QFileDialog
+        name, _ = QFileDialog.getSaveFileName(self, "Save picture", "picture.jpg", "JPEG picture (*.jpg)")
+        if name:
+            try:
+                with open(name if name.lower().endswith((".jpg", ".jpeg")) else name + ".jpg", "wb") as f:
+                    f.write(base64.b64decode(self.it.get("picture") or ""))
+            except OSError as e:
+                self.word.setText(f"Not saved: {e.strerror or e}")
+
+    def _enlarge(self):
+        if self.pix.isNull():
+            return
+        from PySide6.QtWidgets import QDialog
+        d, big = QDialog(self.window()), QLabel()
+        d.setWindowTitle("Picture")
+        room = self.screen().availableGeometry().size() * 0.85
+        big.setPixmap(self.pix.scaled(room, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                      if self.pix.width() > room.width() or self.pix.height() > room.height() else self.pix)
+        box = QVBoxLayout(d)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(big)
+        d.exec()
 
     @staticmethod
     def _colour(diff):
@@ -344,6 +377,15 @@ class ToolCard(QFrame):
         self.out.setVisible(on and bool(res))
         if on:
             self.out.setText(res if len(res) < 6000 else res[:6000] + "\n…")
+        has = bool(it.get("picture"))
+        if has and self.pix.isNull():
+            self.pix.loadFromData(base64.b64decode(it["picture"]))
+            small = self.pix.scaled(440, 440, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            self.pic.setIcon(QIcon(small))
+            self.pic.setIconSize(small.size())
+            self.pic.setFixedSize(small.size())
+        self.pic.setVisible(has and not self.pix.isNull())
+        self.save.setVisible(has and not self.pix.isNull())
 
 
 class StepCard(QFrame):

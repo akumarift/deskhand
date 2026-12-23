@@ -1,5 +1,11 @@
 # Changes
 
+## 0.10.15
+- Pictures. With the address of an image model on the machine in Settings ("Picture server"; stable-diffusion.cpp's sd-server or anything else that answers `POST /v1/images/generations`), the chat model can make pictures: you say what you want, it writes the prompt, and the picture appears in the chat with the prompt above it. Click it for full size, or save it. Ask for a change and it writes a changed prompt.
+- Guests can have pictures made too, if you switch that on. It is the only thing a guest can do besides chatting; each guest gets 12 pictures an hour and one picture is made at a time.
+- No question is asked before a picture is made: it changes nothing on the computer. It does take the machine's time: on the test machine (Chroma1-HD, 26 steps) a picture takes about two and a half minutes; with 14 steps it took 80 seconds and looked clearly worse, so the server's own setting is left alone.
+- Tried for real: "a small wooden cabin by a lake in autumn, early morning mist" gave a 70-word prompt and a good picture in 142 seconds.
+
 ## 0.10.14
 - After putting a whole new text into a field, the model is told what the field held before and that nothing is saved yet. Without that it looked at the result a turn later, no longer knew the old text, and set about "restoring" what it had just done (a held-out task, "delete this line": failed every time in the sessions where the model took that route; now 3 steps and 10 seconds).
 - README: what Deskhand does, and where it stands.

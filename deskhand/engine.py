@@ -657,11 +657,17 @@ class Engine:
         return {"mode": c.mode, "commands": c.commands, "image_side": c.image_side, "max_steps": c.max_steps,
                 "model": c.model, "screen_model": c.screen_model, "folder": c.folder,
                 "servers": [s["url"] for s in c.servers], "protected": c.protected, "fenced": shell.fenced(),
-                "talk_rounds": c.talk_rounds, "claude_cli": c.claude_cli, "claude_found": bool(shutil.which("claude"))}
+                "talk_rounds": c.talk_rounds, "claude_cli": c.claude_cli, "claude_found": bool(shutil.which("claude")),
+                "image_server": c.image_server, "guest_images": c.guest_images}
 
     def op_settings(self, v, change, **_):
-        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps", "talk_rounds", "claude_cli")
+        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps", "talk_rounds", "claude_cli", "guest_images")
               if k in change}
+        if "image_server" in change:                 # only an address on this machine or its own networks is asked
+            url = str(change["image_server"]).strip().rstrip("/")
+            if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?(/[\w./\-]*)?", url):
+                raise ModelError("The picture server's address should look like http://127.0.0.1:1234")
+            ok["image_server"] = url
         if "protected" in change:
             if self.jobs:
                 raise ModelError("Change the protected places when no chat is working.")

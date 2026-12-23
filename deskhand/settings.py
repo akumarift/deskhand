@@ -87,6 +87,8 @@ class Settings(_Stored):
     servers: list = field(default_factory=list)   # [{"url", "key"}]
     protected: list = field(default_factory=lambda: list(PROTECTED))
     protected_set: int = 1        # which of the built-in lists above have been added already
+    image_server: str = ""        # where an image model answers on this machine, e.g. http://127.0.0.1:1234; "" = no pictures
+    guest_images: bool = False    # may guests have pictures made (it is the one tool a guest can get)
     guests: list = field(default_factory=list)    # [{"name", "added"}]: people invited to chat, nothing more
     models: dict = field(default_factory=dict)    # id -> {"nick", "context", "coords", "think", "vision", "hidden"}
 

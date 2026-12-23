@@ -13,6 +13,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - It runs terminal commands, with a time limit, a Stop that works, and your protected places kept out.
 - Several chats can work at the same time, and a "round table" lets two or more models discuss one question.
 - Attach a picture to a message for models that can see.
+- Have pictures made: with an image model on the same machine (stable-diffusion.cpp's `sd-server`, for example) the chat model writes the prompt from what you describe and the picture appears in the chat. Set its address under Settings, "Picture server".
 - Notes: the model can remember things about you, the machine and your projects between chats. You see every note before it is kept and can edit them all.
 
 **Using the screen**
@@ -30,7 +31,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - Trading is read-only: in a broker's, exchange's or wallet's window the model may look and read but not press order or money controls, and commands that place orders or send money are refused. See "Staying in control" for what this can and cannot catch.
 
 **Sharing and upkeep**
-- Guests: invite someone to chat with models you choose. They get no files, no commands, no screen and none of your chats.
+- Guests: invite someone to chat with models you choose, and to have pictures made if you allow it. They get no files, no commands, no screen and none of your chats.
 - Updates are offered in the window and installed only if signed with the project's release key.
 - No central server, no account, no telemetry.
 

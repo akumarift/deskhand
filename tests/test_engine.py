@@ -608,3 +608,63 @@ def test_a_bot_is_asked_for_in_never_ask_and_an_order_is_refused(chat):
     chat.ask("answer", kind="skip")
     chat.state("idle")
     assert not (bot / "out.txt").exists()
+
+
+# ---- pictures --------------------------------------------------------------------------------
+@pytest.fixture
+def painter():
+    """A stand-in image server: answers like sd-server with one small picture, and remembers what it was asked."""
+    import base64, io, threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from PIL import Image
+    asked = []
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            buf = io.BytesIO(); Image.new("RGB", (64, 48), (200, 30, 30)).save(buf, "PNG")
+            body = json.dumps({"data": [{"b64_json": base64.b64encode(buf.getvalue()).decode()}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}", asked
+    srv.shutdown()
+
+
+def test_the_model_makes_a_picture_and_a_guest_only_when_allowed(chat, painter):
+    url, asked = painter
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    call = {"call": ["make_image", {"prompt": "a red bicycle against a white wall, morning light, photo", "shape": "wide"}]}
+    # no picture server: the tool is not even offered
+    chat.ask("settings", change={"mode": "ask_all", "image_server": ""})
+    script({"text": "Hello."}); chat.ask("send", id=chat.id, text="hi"); chat.state("idle")
+    assert "make_image" not in json.dumps(seen()[-1].get("tools", []))
+    assert "should look like" in chat.ask("settings", change={"image_server": "file:///etc/passwd"}).get("error", "")
+    # with one: offered, never asked for (it changes nothing on the computer), and the picture is in the chat
+    chat.ask("settings", change={"image_server": url})
+    script(call, {"text": "Here is your bicycle."}); chat.ask("send", id=chat.id, text="draw me a bicycle"); chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    card = next(i for i in items if i["t"] == "tool" and i["name"] == "make_image")
+    assert card["status"] == "ok" and len(card["picture"]) > 200 and "64 x 48" in card["result"]
+    assert asked[-1]["size"] == "1216x832" and "bicycle" in asked[-1]["prompt"]
+    assert "make_image" in json.dumps(seen()[-1].get("tools", [])) and card["picture"][:40] not in json.dumps(seen()[-1]["messages"])
+    # a guest: nothing until the owner says so, then pictures and still nothing else
+    chat.ask("invite_guest", name="pia")
+    chat.ask("model_options", id=QWEN, options={"guests": True})
+    g = Raw({"op": "guest", "name": "pia"}); g.ask("hello", local=True)
+    c = g.ask("new_chat")["chat"]["id"]; g.ask("set_chat", id=c, change={"model": QWEN})
+    def guest_asks():
+        n = len(asked)
+        script(call, {"text": "Done."}); g.ask("send", id=c, text="a bicycle please")
+        g.until(lambda e: e.get("ev") == "state" and e.get("name") == "idle", 30)
+        return len(asked) - n
+    assert guest_asks() == 0
+    chat.ask("settings", change={"guest_images": True})
+    assert guest_asks() == 1
+    got = [i for i in g.ask("open_chat", id=c)["chat"]["items"] if i["t"] == "tool"]
+    assert got and got[-1]["name"] == "make_image" and got[-1].get("picture")
+    script({"call": ["run_command", {"command": f"touch {chat.dir}/guest-ran"}]}, {"text": "x"}); g.ask("send", id=c, text="run it")
+    g.until(lambda e: e.get("ev") == "state" and e.get("name") == "idle", 30)
+    assert not (chat.dir / "guest-ran").exists()
+    chat.ask("settings", change={"guest_images": False, "image_server": ""}); chat.ask("remove_guest", name="pia")

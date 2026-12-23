@@ -341,6 +341,20 @@ class SettingsDialog(QDialog):
                                   "chat sends it leaves your network and counts against that Claude plan. It gets "
                                   "no tools of its own; it works through Deskhand's tools and rules like any other "
                                   "model. Guests never get it.", "muted"))
+        self.images = line(s.get("image_server", ""), "For example http://127.0.0.1:1234. Empty: no pictures")
+        self.guest_images = QCheckBox("Guests may have pictures made too")
+        self.guest_images.setChecked(bool(s.get("guest_images")))
+        if "image_server" in s:                      # the machine's Deskhand knows about pictures
+            form.addRow(label("Pictures", "title"))
+            form.addRow("Picture server", self.images)
+            form.addRow("", label("An image model on this machine that answers like stable-diffusion.cpp's sd-server "
+                                  "(POST /v1/images/generations). With an address here, the chat model can make pictures "
+                                  "from what you describe: it writes the prompt, and the picture appears in the chat. "
+                                  "A picture can take a few minutes and shares the machine's memory with the chat model.", "muted"))
+            form.addRow(self.guest_images)
+            form.addRow("", label("It is the only thing a guest can do besides chatting. Each guest gets 12 pictures an "
+                                  "hour, one picture is made at a time, and their pictures are kept with their chats "
+                                  "on this machine.", "muted"))
         self.protected = QPlainTextEdit("\n".join(s.get("protected", [])))
         self.protected.setPlaceholderText("One file or folder per line, for example ~/Documents/tax")
         self.protected.setMinimumHeight(130)
@@ -410,6 +424,7 @@ class SettingsDialog(QDialog):
     def value(self):
         return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),
                 "talk_rounds": self.rounds.value(), "claude_cli": self.claude.isChecked(),
+                "image_server": self.images.text().strip(), "guest_images": self.guest_images.isChecked(),
                 "protected": [p.strip() for p in self.protected.toPlainText().splitlines() if p.strip()]}
 
 
