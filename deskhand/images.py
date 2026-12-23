@@ -11,7 +11,13 @@ import time
 
 import requests
 
-SHAPES = {"square": (1024, 1024), "wide": (1216, 832), "tall": (832, 1216)}
+# Full HD. The image model wants sides that divide by 16, so 1088 is asked for and the 8 rows over are cut off.
+# Measured with Chroma1-HD at 26 steps: 1920 x 1080 takes about five minutes and is sharp at full size.
+SHAPES = {"wide": (1920, 1080), "tall": (1080, 1920), "square": (1080, 1080)}
+
+
+def _asked(side: int) -> int:
+    return -(-side // 16) * 16
 GUEST_PER_HOUR = 12
 _one = threading.Lock()
 _made = {}                                   # guest name -> times of their pictures in the last hour
@@ -33,7 +39,7 @@ def allowed(guest: str, per_hour: int = GUEST_PER_HOUR) -> str:
     return ""
 
 
-def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, guest: str = "", limit: float = 900,
+def make(url: str, prompt: str, shape: str = "wide", stopped=lambda: False, guest: str = "", limit: float = 1500,
          per_hour: int = GUEST_PER_HOUR) -> tuple:
     """(JPEG as base64, a few words about it). Raises ImageError with words for the model and the owner."""
     prompt = " ".join(str(prompt).split())
@@ -41,7 +47,7 @@ def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, gu
         raise ImageError("Say what the picture should show.")
     if guest and (why := allowed(guest, per_hour)):
         raise ImageError(why)
-    w, h = SHAPES.get(str(shape).lower(), SHAPES["square"])
+    w, h = SHAPES.get(str(shape).lower(), SHAPES["wide"])
     box, began = {}, time.monotonic()
 
     def work():
@@ -51,7 +57,8 @@ def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, gu
                     return
                 box["start"] = time.monotonic()
                 r = requests.post(url.rstrip("/") + "/v1/images/generations", timeout=(5, limit),
-                                  json={"prompt": prompt[:4000], "n": 1, "size": f"{w}x{h}", "response_format": "b64_json"})
+                                  json={"prompt": prompt[:4000], "n": 1, "size": f"{_asked(w)}x{_asked(h)}",
+                                        "response_format": "b64_json"})
                 box["status"], box["body"] = r.status_code, r.content
         except requests.RequestException as e:
             box["error"] = type(e).__name__
@@ -75,6 +82,9 @@ def make(url: str, prompt: str, shape: str = "square", stopped=lambda: False, gu
         data = json.loads(box["body"])["data"][0]
         raw = base64.b64decode(data["b64_json"])
         img = Image.open(io.BytesIO(raw)).convert("RGB")
+        if img.width >= w and img.height >= h and (img.width, img.height) != (w, h):     # cut to the exact size, from the middle
+            left, top = (img.width - w) // 2, (img.height - h) // 2
+            img = img.crop((left, top, left + w, top + h))
         out = io.BytesIO()
         img.save(out, "JPEG", quality=92)
     except Exception as e:

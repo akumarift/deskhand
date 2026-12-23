@@ -647,7 +647,7 @@ def test_the_model_makes_a_picture_and_a_guest_only_when_allowed(chat, painter):
     items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
     card = next(i for i in items if i["t"] == "tool" and i["name"] == "make_image")
     assert card["status"] == "ok" and len(card["picture"]) > 200 and "64 x 48" in card["result"]
-    assert asked[-1]["size"] == "1216x832" and "bicycle" in asked[-1]["prompt"]
+    assert asked[-1]["size"] == "1920x1088" and "bicycle" in asked[-1]["prompt"]
     assert "make_image" in json.dumps(seen()[-1].get("tools", [])) and card["picture"][:40] not in json.dumps(seen()[-1]["messages"])
     # a guest: nothing until the owner says so, then pictures and still nothing else
     chat.ask("invite_guest", name="pia")

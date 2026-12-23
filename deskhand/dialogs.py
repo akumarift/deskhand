@@ -350,7 +350,7 @@ class SettingsDialog(QDialog):
             form.addRow("", label("An image model on this machine that answers like stable-diffusion.cpp's sd-server "
                                   "(POST /v1/images/generations). With an address here, the chat model can make pictures "
                                   "from what you describe: it writes the prompt, and the picture appears in the chat. "
-                                  "A picture can take a few minutes and shares the machine's memory with the chat model.", "muted"))
+                                  "Pictures are full HD (1920 x 1080); one takes about five minutes and shares the machine's memory with the chat model.", "muted"))
             form.addRow(self.guest_images)
             form.addRow("", label("It is the only thing a guest can do besides chatting. Each guest gets 12 pictures an "
                                   "hour, one picture is made at a time, and their pictures are kept with their chats "

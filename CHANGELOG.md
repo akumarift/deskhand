@@ -1,5 +1,8 @@
 # Changes
 
+## 0.10.17
+- Pictures are full HD: 1920 x 1080 by default, 1080 x 1920 ("tall") or 1080 x 1080 ("square") on request. The image model is asked for sides that divide by 16 and the picture is cut to the exact size. Measured with Chroma1-HD at 26 steps: about five minutes a picture, sharp at full size and true to a prompt with seven things in it. The model is told to say that it will take that long.
+
 ## 0.10.16
 - People. The Guests dialog is now a People page: everyone you invite has an account of their own with a row that shows whether they are connected, when they were last here, and how many chats and pictures they have. Per person: "May connect" (off shuts them out at once and tells them why; on again, the same invitation works), "May have pictures made", and how many pictures an hour. Until you set pictures for a person, the general switch in Settings counts. An account still gets no files, no commands, no screen and none of your chats.
 - Chat answers are worded less freely (temperature 0.6, sent with each request; the model server's own setting is not touched). Measured on 45 coding jobs with the test model: at the server's 1.0, 44 passed at 8.4 s a job and 545 tokens; at 0.7 and 0.3, 45 and 44 passed at 5.5 s and 365 tokens; with the new setting 45 of 45 at 5.9 s. `chat_temperature` in engine.json changes it; below 0 leaves it to the server.

@@ -1385,3 +1385,20 @@ def test_a_slider_is_set_to_its_number_through_the_list():
     m = Model(many({"action": "fill", "id": 1, "text": "70"}, {"action": "click", "target": "OK", "id": 2}), many({"action": "done", "text": "ok"}))
     a, o, s = run(m, screen=ListedScreen(c))
     assert ("set", 1, "70") in c.did and not any(d[0] in ("type", "key") for d in s.did)        # no click on it, no keys
+
+
+def test_a_picture_is_cut_to_full_hd(monkeypatch):
+    import base64, io
+    from deskhand import images
+    from PIL import Image
+    class R:
+        status_code = 200
+        def __init__(self, size):
+            buf = io.BytesIO(); Image.new("RGB", size, (10, 120, 200)).save(buf, "PNG")
+            self.content = json.dumps({"data": [{"b64_json": base64.b64encode(buf.getvalue()).decode()}]}).encode()
+    sent = []
+    monkeypatch.setattr(images.requests, "post", lambda url, json=None, timeout=None: (sent.append(json), R(tuple(map(int, json["size"].split("x")))))[1])
+    for shape, want in (("wide", (1920, 1080)), ("tall", (1080, 1920)), ("square", (1080, 1080)), ("", (1920, 1080))):
+        b64, about = images.make("http://x", "a blue wall", shape)
+        assert Image.open(io.BytesIO(base64.b64decode(b64))).size == want and f"{want[0]} x {want[1]}" in about
+    assert [s["size"] for s in sent] == ["1920x1088", "1088x1920", "1088x1088", "1920x1088"]

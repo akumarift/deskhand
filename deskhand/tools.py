@@ -49,10 +49,11 @@ TOOLS = {
     "make_image": ("Make a picture with the image model on this machine and show it in the chat. Write the prompt yourself "
                    "from what the person asked for: one paragraph of plain English that names the subject, where it is, the "
                    "light, the style (photo, painting, drawing...) and how it is framed; be concrete, and leave out "
-                   "instructions like 'make' or 'please'. One picture per call; it takes a few minutes, so do not make one unless a picture is asked for. Afterwards say in a "
+                   "instructions like 'make' or 'please'. One picture per call, in full HD; it takes about five minutes, so do not make one unless a picture is asked for, and tell the person it will take that long. Afterwards say in a "
                    "sentence what you asked for. If they want a change, call it again with the changed prompt.",
                    {"prompt": {"type": "string", "description": "what the picture shows, in English, 20 to 120 words"},
-                    "shape": {"type": "string", "enum": ["square", "wide", "tall"], "description": "default square"}},
+                    "shape": {"type": "string", "enum": ["wide", "tall", "square"],
+                              "description": "wide 1920x1080 (default), tall 1080x1920, square 1080x1080"}},
                    ["prompt"]),
 }
 READERS = {"list_files", "read_file", "search"}
@@ -165,7 +166,7 @@ def label(name, a) -> str:
     if name == "use_screen":
         return f"Use the screen: {a.get('task', '')}"
     if name == "make_image":
-        return f"Make a picture ({a.get('shape') or 'square'}): {a.get('prompt', '')}"
+        return f"Make a picture ({a.get('shape') or 'wide'}): {a.get('prompt', '')}"
     if name == "plan":
         steps, done = a.get("steps") or [], a.get("done") or 0
         if not isinstance(steps, list):

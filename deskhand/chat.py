@@ -326,7 +326,7 @@ class ChatAgent(Control):
             elif name == "make_image":
                 from . import images
                 try:
-                    it["picture"], about = images.make(self.cfg.image_server, a["prompt"], a.get("shape") or "square",
+                    it["picture"], about = images.make(self.cfg.image_server, a["prompt"], a.get("shape") or "wide",
                                                         self._stop_flag.is_set, guest=self.guest,
                                                         per_hour=self.guest_per_hour)
                 except images.ImageError as e:
