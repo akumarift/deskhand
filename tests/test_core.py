@@ -1345,3 +1345,11 @@ def test_no_click_onto_a_terminal_when_commands_are_off(monkeypatch):
     assert not any(d[0] == "click" for d in s.did) and "terminal window" in m.prompts[1]
     a, o, s = run(go())                                   # commands allowed: as before
     assert any(d[0] == "click" for d in s.did)
+
+
+def test_an_update_knows_which_packages_it_still_needs(tmp_path):
+    from deskhand import update
+    (tmp_path / "start-windows.bat").write_text("@echo off\nvenv\\Scripts\\python -m pip install --quiet --disable-pip-version-check "
+                                                "pillow requests surely-not-installed-xyz || goto failed\n")
+    assert update.needed(tmp_path) == ["surely-not-installed-xyz"]          # flags are not package names; what is there is not asked for
+    assert update.needed(tmp_path / "nowhere") == []

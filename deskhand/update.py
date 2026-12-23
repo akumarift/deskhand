@@ -102,7 +102,27 @@ def unpack(data: bytes, version: str, to: Path) -> Path:
     return src
 
 
-def install(src: Path) -> None:
+def needed(src: Path) -> list:
+    """Packages the new version's own setup file asks for that this installation does not have yet (Windows).
+    The list is read from start-windows.bat, so there is one place that says what Deskhand needs."""
+    try:
+        line = next(l for l in (src / "start-windows.bat").read_text("utf-8", "replace").splitlines() if "pip install" in l)
+    except (OSError, StopIteration):
+        return []
+    names = [w for w in line.split("pip install", 1)[1].split("||")[0].split() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", w)]
+    from importlib import metadata
+    out = []
+    for n in names:
+        try:
+            metadata.distribution(n)
+        except metadata.PackageNotFoundError:
+            out.append(n)
+        except Exception:
+            continue
+    return out
+
+
+def install(src: Path, progress=lambda text: None) -> None:
     """Put the unpacked release in place of the running copy."""
     here = root()
     if (here / "run").exists() and (here / "venv").exists():          # installed on Linux by install.sh
@@ -111,10 +131,28 @@ def install(src: Path) -> None:
             raise UpdateError("The installation failed:\n" + (r.stdout + r.stderr).strip()[-600:])
         return
     new, old = here / "deskhand.new", here / "deskhand.old"            # the unpacked folder on Windows
+    missing = needed(src)
+    if missing:                                    # before anything is swapped: if this fails, the old version still runs
+        progress(f"Getting {', '.join(missing)} from pypi.org, which this version needs…")
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *missing],
+                               capture_output=True, text=True, timeout=900,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError) as e:
+            raise UpdateError(f"This version needs {', '.join(missing)}, and installing that did not work ({type(e).__name__}). "
+                              "Nothing was changed.") from None
+        if r.returncode:
+            raise UpdateError(f"This version needs {', '.join(missing)}, and installing that failed. Nothing was changed.\n"
+                              + (r.stdout + r.stderr).strip()[-400:])
     for d in (new, old):
         shutil.rmtree(d, ignore_errors=True)
     shutil.copytree(src / "deskhand", new)
-    (here / "deskhand").rename(old)
+    try:
+        (here / "deskhand").rename(old)
+    except OSError as e:                             # a file in use (a second Deskhand window, a virus scanner)
+        shutil.rmtree(new, ignore_errors=True)
+        raise UpdateError(f"Deskhand's own folder is in use, so nothing was changed ({e.strerror or e}). Close other "
+                          "Deskhand windows and try again.") from None
     try:
         new.rename(here / "deskhand")
     except OSError:
@@ -139,7 +177,7 @@ def fetch_and_install(info, progress=lambda text: None) -> None:
     verify(data, sig)
     with tempfile.TemporaryDirectory() as d:
         progress("Installing…")
-        install(unpack(data, info["version"], Path(d)))
+        install(unpack(data, info["version"], Path(d)), progress)
 
 
 def restart() -> None:

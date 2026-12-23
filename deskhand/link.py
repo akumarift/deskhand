@@ -57,14 +57,25 @@ class Link:
                     continue                      # something a login script printed: not ours
                 if not isinstance(msg, dict):
                     continue
-                if "ev" in msg:
-                    self._on_event(msg)
-                    continue
-                then = self._waiting.pop(msg.get("re"), None)
-                if then:
-                    then(msg)
-                elif msg.get("error"):
-                    self._on_event({"ev": "error", "text": msg["error"]})
+                # One message that a handler chokes on must not end the reading: the window would look frozen
+                # with nothing said. It is reported like any other error and the next message is read.
+                try:
+                    if "ev" in msg:
+                        self._on_event(msg)
+                        continue
+                    then = self._waiting.pop(msg.get("re"), None)
+                    if then:
+                        then(msg)
+                    elif msg.get("error"):
+                        self._on_event({"ev": "error", "text": msg["error"]})
+                except (OSError, EOFError):
+                    raise
+                except Exception as e:
+                    try:
+                        self._on_event({"ev": "error", "text": f"Deskhand could not handle a message from the machine "
+                                                               f"({type(e).__name__}: {e}). If this repeats, update both sides."[:300]})
+                    except Exception:
+                        pass
         except (OSError, ValueError, EOFError):
             pass
         if not self.closed:

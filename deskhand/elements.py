@@ -134,8 +134,10 @@ class Controls:
                 line = p.stdout.readline()
                 if not line:
                     raise EOFError
+                self._late = False
                 return json.loads(line)
-            except Exception:
+            except Exception as e:
+                self._late = isinstance(e, TimeoutError)     # asked, but no answer in time (not: could not be asked)
                 self.close()
                 return None
 
@@ -224,6 +226,10 @@ class Controls:
 
     def do(self, number, how, text=""):
         r = self._ask({"do": "act", "id": number, "how": how, "text": text})
+        if r is None and how == "press" and getattr(self, "_late", False):
+            # A press that opens a dialog can keep the program from answering until the dialog is closed. The press
+            # happened; calling it a failure made the model press again, into the dialog.
+            return {"ok": True, "late": True}
         return r or {"ok": False, "error": "The accessibility service did not answer."}
 
     def front(self, title) -> bool:
