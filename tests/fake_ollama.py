@@ -66,5 +66,18 @@ class H(BaseHTTPRequestHandler):
             pass
 
 
+def _leave_with_parent():
+    """Ends this stand-in when the test run that started it is gone. One whose test run was killed stayed on port
+    11434 for a day, and Deskhand listed its pretend models next to the owner's real ones."""
+    import os, threading, time
+    born = os.getppid()
+    def watch():
+        while os.getppid() == born:
+            time.sleep(1)
+        os._exit(0)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 if __name__ == "__main__":
+    _leave_with_parent()
     ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 11434), H).serve_forever()
