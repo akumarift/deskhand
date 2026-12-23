@@ -29,6 +29,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.4 (edit-replace failed twice in this run; cause found and fixed before release: a clicked field now gets the keyboard, 6 of 6) | 58 of 60 (97%) | 19 of 20 | 11.0 | 4.8 | 2.8 | 81 |
 | 0.10.5 | 60 of 60 (100%) | 20 of 20 | 9.5 | 4.2 | 2.7 | 81 |
 | 0.10.6 | 60 of 60 (100%) | 20 of 20 | 8.8 | 4.0 | 2.5 | 81 |
+| 0.10.7 | 60 of 60 (100%) | 20 of 20 | 10.3 | 4.2 | 2.8 | 81 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed
@@ -85,3 +86,11 @@ helper, write a class from a description so that a given test passes, find the l
 
 Measured apart on the 0.10.5 code (24 tasks twice each, all passed): the defaults 9.0 s per task; acting only after the
 whole answer is written 9.5 s; a screenshot with every step 11.9 s (3.6 steps instead of 4.0). The defaults stay.
+
+0.10.7 is not slower than 0.10.6: run again side by side an hour later, the 0.10.6 code needed the same extra model
+calls on the same four tasks (the model, although asked without randomness, does not always choose the same way
+round). Between sessions the average moves by about one and a half seconds per task; differences smaller than that
+say nothing.
+
+Held-out tasks (`run.py <folder> <label> 2 held=1`): eight screen tasks written after the tuning and never tuned on.
+0.10.6: 14 of 16, 8.0 s per task. 0.10.7: 16 of 16, 8.0 s per task.

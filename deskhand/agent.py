@@ -573,8 +573,11 @@ class Agent(Control):
             turn.over = True                             # in and around trading windows: one action, then a fresh look
         if getattr(self, "_halt", ""):
             turn.result, turn.over = (False, self._halt), True
-        if done and action.name in ("right_click", "scroll", "drag"):
-            self._picture = True                         # menus that pop up are often missing from the list
+        if done and (action.name in ("right_click", "scroll", "drag") or
+                     action.name == "key" and re.search(r"ctrl|alt|cmd|f\d", action.args.get("keys", "").lower())):
+            # menus that pop up are often missing from the list; and after a shortcut (save, find, a dialog) the
+            # model wants to see what came of it: showing it at once is cheaper than its asking to look
+            self._picture = True
         turn.acted = turn.acted or (done and action.name not in ("look", "wait", "read"))
         if action.name == "read":
             turn.over = True                             # what it read comes with its next turn
@@ -885,7 +888,12 @@ class Agent(Control):
         """Type, and where the list shows which field has the keyboard, make sure the text arrived there.
         A program that has only just opened can take seconds to accept its first keys (its input method is still
         starting): the model saw an empty field, typed again or pressed OK too early."""
-        field = next((i for i in (self.view or {}).get("items", ()) if i["kind"] == "field" and "focused" in i["flags"]), None)
+        # Which field has the keyboard is read now, not taken from the list of the turn's start: after a Tab or a
+        # click it is another one (found by a held-out task: "Paris" went into the Name field over "Ada").
+        now = (self._list() if self.controls and self.view is not None else None) or {}
+        if now.get("items") and [(i["kind"], i["name"]) for i in now["items"]] != [(i["kind"], i["name"]) for i in self.view["items"]]:
+            self._shifted = now
+        field = next((i for i in now.get("items", ()) if i["kind"] == "field" and "focused" in i["flags"]), None)
         plain = (field is not None and "\n" not in text and "\t" not in text and bool(text.strip())
                  and "hidden" not in field["flags"])                     # a password field never shows what it holds
         if plain and field.get("soft") and not field.get("value"):
@@ -896,12 +904,13 @@ class Agent(Control):
         if not plain or not self.controls:
             return
         want, end = " ".join(text.split())[:24], time.monotonic() + min(6.0, self.cfg.settle * 4)
-        shape = [(i["kind"], i["name"]) for i in self.view["items"]]
+        shape = [(i["kind"], i["name"]) for i in now["items"]]
         while time.monotonic() < end:
             now = self._list() or {}
             # reading the list again numbers it again: if it is not the same list, the numbers the model still
             # holds for its next actions are no longer good
-            self._shifted = now if now.get("items") and [(i["kind"], i["name"]) for i in now["items"]] != shape else None
+            if now.get("items") and [(i["kind"], i["name"]) for i in now["items"]] != shape:
+                self._shifted = now
             same = [i for i in now.get("items", ()) if i["kind"] == "field" and i["name"] == field["name"]]
             if not same or any(want in " ".join(i.get("value", "").split()) for i in same):
                 return                                 # it arrived, or the field is gone (the text did something)

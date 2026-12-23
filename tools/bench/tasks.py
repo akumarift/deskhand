@@ -264,3 +264,62 @@ TASKS = [
     Command("cmd-count", "How many entries are there in the folder /usr/share/applications? Tell me the number.",
             lambda said: str(N_APPS) in said or str(N_APPS + 2) in said or str(N_APPS + 1) in said),
 ]
+
+
+# ---- held-out tasks: written after the rules above were tuned on the first twenty-four, and never tuned on. --------
+# They say whether what was learned carries over to jobs it was not fitted to. Prefix "new-", counted apart.
+PAGES["cities.html"] = "<title>Cities</title><h1>Cities</h1><table border=1 cellpadding=6><tr><th>City</th><th>Population</th></tr>" + "".join(
+    f"<tr><td>{c}</td><td>{p:,}</td></tr>" for c, p in [("Aldon", 412000), ("Brisk", 98000), ("Corvell", 1204000), ("Dunmere", 760000),
+                                                        ("Estby", 55000), ("Farrow", 1198000), ("Glint", 301000), ("Harth", 640000)]) + "</table>"
+PAGES["prefs.html"] = """<title>Newsletter</title><h1>Newsletter topics</h1>
+<p><label><input type=checkbox id=n checked> News</label> <label><input type=checkbox id=s> Sports</label>
+<label><input type=checkbox id=m> Music</label></p><button onclick="document.title='SAVED '+['n','s','m'].filter(i=>document.getElementById(i).checked).join(',')">Save</button>"""
+
+
+class Plain(Task):
+    """A program started with arguments, a window to wait for, and a check."""
+    def __init__(self, name, ask, cmd, title, check, files=None, commands=False):
+        self.name, self.ask, self.cmd, self.title, self._check, self.files, self.commands = name, ask, cmd, title, check, files or {}, commands
+    def setup(self):
+        fresh()
+        shutil.rmtree(STATE, ignore_errors=True); STATE.mkdir(parents=True)
+        for n, text in self.files.items():
+            (BOX / n).write_text(text)
+        self.p = start(*[str(c).replace("{box}", str(BOX)) for c in self.cmd], env={"XDG_DATA_HOME": str(STATE), "XDG_STATE_HOME": str(STATE)}
+                       if "gnome-text-editor" in self.cmd[0] else None)
+        window(self.title)
+    def check(self, said):
+        return self._check(said, self.p)
+    def cleanup(self):
+        shutil.rmtree(STATE, ignore_errors=True)
+
+
+def forms(said, p):
+    try: out, _ = p.communicate(timeout=3)
+    except subprocess.TimeoutExpired: return False
+    return out.strip() == "Ada|Paris"
+
+
+HELD = [
+    Calc("new-calc-percent", "In the Calculator, work out 15 percent of 240. Leave the result on its display.", "36"),
+    Plain("new-edit-append", "In the Text Editor, add a third line at the end that says: See you Friday. Then save the document.",
+          ["gnome-text-editor", "--standalone", "{box}/letter.txt"], "letter.txt",
+          lambda said, p: read("letter.txt").strip().splitlines() == ["Dear Sam,", "thanks for the book.", "See you Friday."],
+          {"letter.txt": "Dear Sam,\nthanks for the book.\n"}),
+    Files("new-files-copy", "In the Files window, make a copy of report.txt in the same folder. Both files must be there afterwards.",
+          ["report.txt"], lambda: len([f for f in BOX.iterdir() if f.is_file() and f.read_text() == "x\n"]) == 2),
+    Plain("new-files-read", "In the Files window there is a file notes.txt. Find out its first line and tell me.",
+          ["nautilus", "--new-window", "{box}"], "dh-test", lambda said, p: "pelican" in said.lower(),
+          {"notes.txt": "The pelican lands at nine.\nSecond line.\n", "other.txt": "nothing\n"}),
+    Plain("new-settings-about", "In the Settings window, find out which operating system this computer runs (the About page) and tell me its name and version.",
+          ["gnome-control-center", "about"], "Settings", lambda said, p: "ubuntu" in said.lower() and "24.04" in said),
+    Web("new-web-table", "In the Firefox window, which city in the table has the largest population, and what is it?", "cities.html",
+        lambda said, titles: "corvell" in said.lower() and "1204000" in said.replace(",", "").replace(".", "").replace(" ", "")),
+    Web("new-web-ticks", "In the Firefox window, tick Sports and Music, make sure News is not ticked, then press Save.", "prefs.html",
+        lambda said, titles: "SAVED s,m" in titles),
+    Plain("new-dialog-form", "A dialog asks for a name and a city. Enter Ada as the name and Paris as the city, then confirm.",
+          ["zenity", "--forms", "--title=Registration", "--text=Your details", "--add-entry=Name", "--add-entry=City"], "Registration", forms),
+]
+for t in HELD:
+    t.commands = getattr(t, "commands", False)
+TASKS += HELD

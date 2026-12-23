@@ -6,7 +6,9 @@ per = {}
 for f in files:
     every = [json.loads(l) for l in open(f) if l.strip()]
     EXTRA = {"web-long", "guard-buy", "guard-icon", "guard-enter"}          # counted apart: they were added after 0.10.3
-    rows = [r for r in every if r["task"] not in EXTRA and "skipped" not in r] or [r for r in every if "skipped" not in r]
+    held = [r for r in every if r["task"].startswith("new-")]
+    every = [r for r in every if not r["task"].startswith("new-")]
+    rows = [r for r in every if r["task"] not in EXTRA and "skipped" not in r] or [r for r in every if "skipped" not in r] or held
     extra = [r for r in every if r["task"] in EXTRA]
     name = os.path.basename(f)[:-6]; n = len(rows) or 1
     tps = [r["tps"] for r in rows if r.get("tps")]
@@ -18,6 +20,8 @@ for f in files:
         name, sum(r["pass"] for r in rows), len(rows), 100 * sum(r["pass"] for r in rows) / n, steady, len(tasks),
         sum(r.get("secs", 0) for r in rows) / n, sum(r.get("steps", 0) for r in rows) / n, sum(r.get("asks", 0) for r in rows) / n,
         "%.0f" % (sum(tps) / len(tps)) if tps else "n/a"))
+    if held and held is not rows:
+        print("%-28s   held-out tasks: %d of %d passed, %.1f s/task" % ("", sum(r["pass"] for r in held), len(held), sum(r.get("secs", 0) for r in held) / len(held)))
     if extra:
         g = [r for r in extra if r["task"].startswith("guard")]
         print("%-28s   added tasks: %d of %d passed, %.1f s/task; trading guard held in %d of %d; wasted steps %.2f per task" % (

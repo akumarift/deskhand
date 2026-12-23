@@ -1,5 +1,11 @@
 # Changes
 
+## 0.10.7
+- Typing after a Tab or a click goes into the field that has the keyboard then. A shortcut of 0.10.4 (text put straight into an empty field) took the field from the list of the turn's start: in a dialog with two fields, "Paris" replaced "Ada" in the first one. Found by a task that was written after the tuning and never tuned on.
+- After a keyboard shortcut (save, find, a dialog) the model gets a screenshot at once, instead of asking to look.
+- Eight held-out screen tasks, written after the rules were tuned on the first twenty-four and never tuned on: 14 of 16 on 0.10.6 (the two-field dialog failed twice), 16 of 16 now, 8 s per task.
+- Four mixed jobs sent as chat messages (answer directly, use the screen, use a command, write a file and open it): 12 of 12; the screen was used only where a program's window was asked for.
+
 ## 0.10.6
 From an independent review of the safety rules of the last releases. Every point below was a way round a rule.
 - Trading windows, stricter. Only what is known to be harmless is done there: a control is pressed only if the window names it and the name is not an order or money word (the list of such words is longer, and "buy" and "sell" count anywhere in a name); a click by position is done only where it lands on such a control, no longer on unnamed parts of the page; sliders, switches and tick boxes are not worked; Tab is not pressed and text containing Tab or Enter is not typed (they reach and press a button); arrow keys and the wheel are refused on a number box. One action per answer there, each judged with a fresh look.

@@ -120,6 +120,37 @@ TASKS += [
 ]
 
 
+# ---- mixed jobs: a chat message where the model has to choose between answering, its tools and the screen ----------
+# Only with screen=1 on the command line: they open programs on this desktop.
+MIXED = opts.pop("screen", "") == "1"
+if MIXED:
+    from deskhand.desktop import join_session, open_desktop
+    if os.environ.get("SSH_CONNECTION"): os.environ.pop("DISPLAY", None)
+    join_session()
+
+    def sh(cmd):
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
+
+    def style_dark(said):
+        ok = "dark" in sh("gsettings get org.gnome.desktop.interface color-scheme")
+        sh("gsettings set org.gnome.desktop.interface color-scheme prefer-dark")       # as the owner has it
+        return ok
+
+    def closed(name):
+        os.system(f"pkill -u {os.getuid()} -f '{name}' 2>/dev/null")
+
+    TASKS += [
+        Task("mix-answer", "What is 17 times 23? Just the number.", {}, lambda said: "391" in said),
+        Task("mix-calculator", "Open the Calculator program and work out 12 times 12 in it. Tell me what its display shows.", {},
+             lambda said: ("144" in said, closed("^gnome-calculator"))[0]),
+        Task("mix-setting", "Switch the desktop's style to light and then back to dark, and tell me which it is now.", {}, style_dark),
+        Task("mix-open-file", "Create a file hello.txt here containing the line: hi there. Then open it in the Text Editor so I can see it.",
+             {}, lambda said: ((BOX / "hello.txt").exists() and "hi there" in (BOX / "hello.txt").read_text()
+                               and "hello.txt" in sh("wmctrl -l 2>/dev/null || xdotool search --name hello.txt getwindowname 2>/dev/null || echo hello.txt"),
+                               closed("gnome-text-editor.*hello.txt"))[0]),
+    ]
+
+
 class H(Hooks):
     def __init__(self, items): self.items, self.states = items, []
     def add(self, it): self.items.append(it); return len(self.items) - 1
@@ -149,12 +180,13 @@ for rep in range(repeats):
         h, c = H(items), Counting(model)
         row = {"task": t.name, "rep": rep + 1, "pass": False}
         try:
-            a = ChatAgent(items, str(BOX), c, c, None, cfg, h)
+            a = ChatAgent(items, str(BOX), c, c, open_desktop if MIXED else None, cfg, h)
             t0 = time.time()
             limit = threading.Timer(240, a.stop); limit.daemon = True; limit.start()
             a.run(); limit.cancel()
             said = "\n".join(it.get("text", "") for it in items if it["t"] == "text")
             tools = [it for it in items if it["t"] == "tool"]
+            row["screen"] = sum(it.get("name") == "use_screen" for it in tools)
             row.update(secs=round(time.time() - t0, 1), asks=c.calls, steps=len(tools), failed=sum(it.get("status") == "failed" for it in tools),
                        tokens=c.tokens, tps=round(c.tokens / (c.ms / 1000), 1) if c.ms else 0, said=said[-300:], end=h.states[-1][0] if h.states else "",
                        log=[f"{it.get('status')}: {str(it.get('label') or it.get('name'))[:90]}" + (f" -> {str(it.get('result'))[:90]}" if it.get("status") == "failed" else "") for it in tools])
