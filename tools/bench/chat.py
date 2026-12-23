@@ -136,8 +136,15 @@ if MIXED:
         sh("gsettings set org.gnome.desktop.interface color-scheme prefer-dark")       # as the owner has it
         return ok
 
+    def running(name):
+        return set(subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", name], capture_output=True, text=True).stdout.split())
+
+    # What was open before the run is the owner's: never closed, and a job that would land in it is left out.
+    THEIRS = {n: running(n) for n in ("^gnome-calculator", "gnome-text-editor", "gedit")}
+
     def closed(name):
-        os.system(f"pkill -u {os.getuid()} -f '{name}' 2>/dev/null")
+        for pid in running(name) - set().union(*THEIRS.values()):
+            os.system(f"kill {pid} 2>/dev/null")
 
     TASKS += [
         Task("mix-answer", "What is 17 times 23? Just the number.", {}, lambda said: "391" in said),
@@ -149,6 +156,10 @@ if MIXED:
                                and "hello.txt" in sh("wmctrl -l 2>/dev/null || xdotool search --name hello.txt getwindowname 2>/dev/null || echo hello.txt"),
                                closed("gnome-text-editor.*hello.txt"))[0]),
     ]
+    if THEIRS["^gnome-calculator"]:
+        TASKS[:] = [t for t in TASKS if t.name != "mix-calculator"]; print("mix-calculator left out: a calculator of the owner's is open", flush=True)
+    if THEIRS["gnome-text-editor"] or THEIRS["gedit"]:
+        TASKS[:] = [t for t in TASKS if t.name != "mix-open-file"]; print("mix-open-file left out: an editor of the owner's is open", flush=True)
 
 
 class H(Hooks):
