@@ -1053,8 +1053,26 @@ class Agent(Control):
             return False
         return abs(now[0] - self._mouse[0]) + abs(now[1] - self._mouse[1]) > 40
 
+    def _terminal_at(self, x, y) -> bool:
+        """Is a terminal window the topmost thing at this point? Known on this machine's own X11 screen only."""
+        if getattr(self.desktop, "os", "") or type(self.desktop).__name__ not in ("Desktop", "Watched"):
+            return False
+        try:
+            from .elements import TERMINAL, XWindows
+            self._xw = getattr(self, "_xw", None) or XWindows()
+            w = self._xw.at(int(x) + getattr(self.desktop, "left", 0), int(y) + getattr(self.desktop, "top", 0))
+            return bool(w and TERMINAL.search(w.get("cls") or ""))
+        except Exception:
+            return False
+
     def _act(self, a) -> str:
         d, g = self.desktop, a.args
+        if not self.commands and a.name in ("click", "double_click", "right_click", "drag", "fill") and "x" in g \
+                and (self._terminal_at(g["x"], g["y"]) or ("x2" in g and self._terminal_at(g["x2"], g["y2"]))):
+            # With commands switched off a terminal is not offered in the list; a click by position (a right-click
+            # pastes there) or a drag into it would have been a way round that.
+            raise DesktopError("That is a terminal window, and the owner has switched commands off, so nothing was "
+                               "done there. Work in the program the task is about.")
         if a.name in ("click", "double_click", "right_click", "fill") and "x" in g:
             self._glide(g["x"], g["y"])
         if "id" in g:

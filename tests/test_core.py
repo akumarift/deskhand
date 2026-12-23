@@ -1335,3 +1335,13 @@ def test_a_command_that_floods_its_output_is_stopped():
     t = time.time()
     out = shell.run("yes 0123456789012345678901234567890123456789012345678901234567890123456789", lambda: False, limit=60)
     assert "more than 200 MB" in out and time.time() - t < 40
+
+
+def test_no_click_onto_a_terminal_when_commands_are_off(monkeypatch):
+    monkeypatch.setattr(Agent, "_terminal_at", lambda self, x, y: True)
+    go = lambda: Model(js("right_click", x=500, y=500, target="the window"), js("done", text="ok"))
+    m = go()
+    a, o, s = run(m, commands=False)
+    assert not any(d[0] == "click" for d in s.did) and "terminal window" in m.prompts[1]
+    a, o, s = run(go())                                   # commands allowed: as before
+    assert any(d[0] == "click" for d in s.did)

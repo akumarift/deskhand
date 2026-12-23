@@ -1,6 +1,7 @@
 # Changes
 
 ## 0.10.10
+- With commands switched off, a click, right-click or drag by position that would land on a terminal window is refused (on the machine's own X11 screen; a right-click pastes there). Terminals were already left out of the list of windows.
 - A command that floods its output (more than 200 MB) is stopped; it could fill the disk.
 - A new guest who is given the name of a removed one no longer sees that earlier guest's chats: those are set aside.
 - A search pattern that would never finish (like `(a|aa)+$` on a long line) is stopped after 20 seconds. It used to hold the whole engine, Stop included. Searching now runs in a process of its own.

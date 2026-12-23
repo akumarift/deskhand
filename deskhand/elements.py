@@ -61,6 +61,7 @@ class XWindows:
             try:
                 ids = list(self._prop(self.root, "_NET_CLIENT_LIST_STACKING") or self._prop(self.root, "_NET_CLIENT_LIST") or [])
                 front = (self._prop(self.root, "_NET_ACTIVE_WINDOW") or [0])[0]
+                now = (self._prop(self.root, "_NET_CURRENT_DESKTOP") or [0])[0]
             except Exception:
                 return out
             for i in ids:
@@ -76,11 +77,22 @@ class XWindows:
                         x, y, wd, ht = x + ext[0], y + ext[2], wd - ext[0] - ext[1], ht - ext[2] - ext[3]
                     pid = self._prop(w, "_NET_WM_PID")
                     cls = " ".join(w.get_wm_class() or ())
+                    state = list(self._prop(w, "_NET_WM_STATE") or [])
+                    here = self._prop(w, "_NET_WM_DESKTOP")
                     out.append({"id": i, "title": title, "x": x, "y": y, "w": wd, "h": ht, "cls": cls,
+                                "shown": self.d.intern_atom("_NET_WM_STATE_HIDDEN") not in state
+                                and (here is None or not len(here) or here[0] in (now, 0xFFFFFFFF)),
                                 "pid": int(pid[0]) if pid is not None and len(pid) else 0, "active": i == front})
                 except Exception:
                     continue
         return out
+
+    def at(self, x, y):
+        """The topmost window that is on show at this point of the screen, or None."""
+        for w in reversed(self.all()):               # the list is in stacking order, lowest first
+            if w.get("shown") and w["x"] <= x < w["x"] + w["w"] and w["y"] <= y < w["y"] + w["h"]:
+                return w
+        return None
 
     def raise_(self, win_id):
         with self._lock:
