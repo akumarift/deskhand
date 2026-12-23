@@ -4,6 +4,7 @@
 - Updates on Windows can bring a package a new version needs: it is fetched from pypi.org before anything is swapped, the Update button says so, and if that fails nothing is changed. (Until now an update copied files only, so a version needing a new package would have started with an error.) No package is needed today.
 - A press on a control that opens a dialog, and so gets no answer from the program for seconds, counts as done. It used to be reported as failed, and the model pressed again, into the dialog.
 - A message from the machine that the window cannot handle is reported as an error and the next one is read. It used to end the connection's reading silently: the window looked frozen.
+- "Use the screen" with nothing to do (seen once after a finished job) is answered with a note instead of starting a screen job.
 - An update that finds Deskhand's folder in use says so and changes nothing, instead of failing half-way.
 
 ## 0.10.10

@@ -313,6 +313,10 @@ class ChatAgent(Control):
             elif name == "plan":
                 it["result"] = "The owner sees the plan. Start with the first open step."
             elif name == "use_screen":
+                if str(a["task"]).strip().strip(".").lower() in ("", "nothing", "none", "n/a", "no", "-", "null"):
+                    # Seen once in the coding tasks: the job was done, and the model called the screen with "nothing".
+                    raise ToolError("There is nothing to do on the screen. If the job is done, say so in words; "
+                                    "call use_screen only with a task.")
                 ok, it["result"] = self._screen(a["task"])
                 if not ok:
                     raise ToolError(it["result"])
