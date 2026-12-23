@@ -188,7 +188,7 @@ class Controls:
             items.append({**it, "box": b})
         front = next((w for w in wins if w["active"]), None)
         return {"title": r.get("title") or (front or {}).get("title", ""), "items": items,
-                "others": [w["title"] for w in wins if not w["active"]]}
+                "others": [w["title"] for w in wins if not w["active"]], "win": (front or {}).get("id", 0)}
 
     def refocus(self):
         """Before typing: if one of Deskhand's own windows has the keyboard, give it back to the program."""
@@ -210,7 +210,8 @@ class Controls:
             return None
         if w is None:
             return {"title": "", "terminal": False, "own": True}          # nothing has it: nowhere to type
-        return {"title": w["title"], "terminal": bool(TERMINAL.search(w["cls"])), "own": "deskhand" in w["cls"].lower()}
+        return {"title": w["title"], "terminal": bool(TERMINAL.search(w["cls"])), "own": "deskhand" in w["cls"].lower(),
+                "win": w["id"]}
 
     def front_title(self):
         """The title of the program window in front right now, or None if that cannot be told."""

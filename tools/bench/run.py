@@ -35,7 +35,8 @@ os.makedirs(os.path.dirname(OUT), exist_ok=True)
 class H(Hooks):
     def __init__(self): self.log, self.t0 = [], time.time()
     def step(self, s):                                     # with the seconds since the job began: where the time goes
-        if s.status in ("ok", "failed"): self.log.append(f"{time.time() - self.t0:5.1f} {s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else ""))
+        if s.status in ("ok", "failed"): self.log.append(f"{time.time() - self.t0:5.1f} {s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else "")
+                                                         + (f"  [{s.action.thought[:110]}]" if getattr(s.action, "thought", "") else ""))
     def state(self, name, detail=""):
         if name in ("thinking", "looking"): self.log.append(f"{time.time() - self.t0:5.1f} ({name})")
         if name == "waiting" and getattr(self, "agent", None) is not None:
@@ -102,10 +103,13 @@ for rep in range(repeats):
             try: ok, said = a.work()
             except Exception as e: ok, said = False, f"{type(e).__name__}: {e}"
             limit.cancel()
+            tasks.LEFT = ""
             row.update(secs=round(time.time() - t0, 1), steps=len(a.steps), asks=c.asks, said=(said or "")[:200],
                        tps=c.tps(), wasted=w.finish(), tokens=c.tokens)
             time.sleep(0.8)
             row["pass"] = bool(t.check(said or ""))
+            if not row["pass"] and tasks.LEFT:
+                row["left"] = tasks.LEFT[:300]
         except Exception as e:
             row["error"] = f"{type(e).__name__}: {e}"
         finally:

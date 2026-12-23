@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.12
+Found by a second batch of eight held-out screen tasks, written after 0.10.11 and never tuned on.
+- A line break in a field is shown in the list as ⏎. The model typed that sign back: a three-line file came back as one line with two ⏎ in it, six times out of six. The sign is now typed as a line break, and the list says what it stands for.
+- A click on a text area of many lines is a real click. It used to be "give it the keyboard" through the list, after which a text editor took none of the keys that followed: 25 steps going nowhere. "Delete this line" now passes 6 of 6 and removes just that line instead of retyping the file.
+- Keys go only to the window the model was shown. If another window that was already open has the keyboard, nothing is typed and the model looks again; a dialog that the turn itself opened is still typed into. Before, keys went to whatever had the keyboard, which can be a document of yours.
+- Measured: main set 48 of 48 at 8.9 s per task, both held-out batches 32 of 32 at 10.7 s. Tried and not kept: twelve actions per answer instead of six (no gain on the main set, 3 s on one long sum).
+
 ## 0.10.11
 - Updates on Windows can bring a package a new version needs: it is fetched from pypi.org before anything is swapped, the Update button says so, and if that fails nothing is changed. (Until now an update copied files only, so a version needing a new package would have started with an error.) No package is needed today.
 - A press on a control that opens a dialog, and so gets no answer from the program for seconds, counts as done. It used to be reported as failed, and the model pressed again, into the dialog.

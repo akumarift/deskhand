@@ -1353,3 +1353,27 @@ def test_an_update_knows_which_packages_it_still_needs(tmp_path):
                                                 "pillow requests surely-not-installed-xyz || goto failed\n")
     assert update.needed(tmp_path) == ["surely-not-installed-xyz"]          # flags are not package names; what is there is not asked for
     assert update.needed(tmp_path / "nowhere") == []
+
+
+def test_the_line_break_sign_of_the_list_is_typed_as_a_line_break():
+    m = Model(many({"action": "type", "text": "apples ⏎ pears ⏎ plums"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(controls4()))
+    assert ("type", "apples\npears\nplums") in s.did
+
+
+def test_keys_do_not_go_to_another_window_than_the_one_shown():
+    class Two(Listed):
+        windows = [{"id": 7}, {"id": 9}]
+        now = 9
+        def look(self): return {**super().look(), "win": 7}
+        def keyboard(self): return {"title": "Budget.ods", "terminal": False, "own": False, "win": self.now}
+    typing = lambda: Model(many({"action": "type", "text": "hello"}), many({"action": "done", "text": "ok"}))
+    m = typing()
+    a, o, s = run(m, screen=ListedScreen(Two(controls4().items)))
+    assert s.did == [] and "another window" in m.prompts[1] and "Budget.ods" in m.prompts[1]        # the owner's other window: nothing typed
+    same = Two(controls4().items); same.now = 7
+    a, o, s = run(typing(), screen=ListedScreen(same))
+    assert ("type", "hello") in s.did                                                              # the window that was shown: typed
+    new = Two(controls4().items); new.now = 12
+    a, o, s = run(typing(), screen=ListedScreen(new))
+    assert ("type", "hello") in s.did                                                              # a dialog the turn itself opened: typed

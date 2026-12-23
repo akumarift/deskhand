@@ -1,6 +1,6 @@
 """The fixed set of tasks. Each prepares its own starting point, has one clear pass check, and tidies up.
 Everything it touches lives in ~/dh-test, except two desktop settings that are put back as they were."""
-import json, os, shutil, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -319,6 +319,70 @@ HELD = [
         lambda said, titles: "SAVED s,m" in titles),
     Plain("new-dialog-form", "A dialog asks for a name and a city. Enter Ada as the name and Paris as the city, then confirm.",
           ["zenity", "--forms", "--title=Registration", "--text=Your details", "--add-entry=Name", "--add-entry=City"], "Registration", forms),
+]
+
+# A second held-out batch (23 December), written after 0.10.11 and never tuned on. Other kinds of step than the
+# first batch: brackets, deleting a line, moving a file, a dropdown with radio buttons, following a link, counting.
+PAGES["pizza.html"] = """<title>Lunch</title><h1>Lunch for the team</h1><form onsubmit="document.title='LUNCH '+z.value+'|'+document.querySelector('input[name=h]:checked').value+'|'+q.value;return false">
+<p><label>Size <select id=z><option>Small<option>Medium<option>Large</select></label></p>
+<p><label><input type=radio name=h value=delivery checked> Delivery</label> <label><input type=radio name=h value=pickup> Pickup</label></p>
+<p><label>How many <input id=q type=number value=1 min=1></label></p><p><button>Reserve</button></p></form>"""
+PAGES["shop.html"] = "<title>Corner shop</title><h1>Corner shop</h1><p>Fresh bread every morning.</p><p><a href='hours.html'>Opening hours</a> · <a href='a.html'>About us</a></p>"
+PAGES["hours.html"] = ("<title>Opening hours</title><h1>Opening hours</h1><table border=1 cellpadding=6>"
+                       + "".join(f"<tr><td>{d}</td><td>{h}</td></tr>" for d, h in [("Monday", "8 to 18"), ("Tuesday", "8 to 18"), ("Wednesday", "closed"),
+                                                                                 ("Thursday", "8 to 20"), ("Friday", "8 to 20"), ("Saturday", "9 to 14")]) + "</table>")
+PAGES["todo.html"] = "<title>Tasks</title><h1>This week's tasks</h1><ul>" + "".join(
+    f"<li>{t} — <b>{st}</b></li>" for t, st in [("Order paper", "done"), ("Call the plumber", "open"), ("Pay the rent", "done"), ("Book the train", "open"),
+                                                 ("Water the plants", "done"), ("Send the parcel", "done"), ("Clean the shed", "open")]) + "</ul>"
+
+
+LEFT = ""
+
+
+def left(text):
+    """Remembers what a task left behind, for the results file: a failed check then shows what was there."""
+    global LEFT
+    LEFT = text
+    return text
+
+
+def entered(p):
+    try: return p.communicate(timeout=3)[0].strip()
+    except subprocess.TimeoutExpired: return None
+
+
+def moved(said, p):
+    return (BOX / "Archive" / "invoice.txt").exists() and not (BOX / "invoice.txt").exists() and (BOX / "keep.txt").exists()
+
+
+class Folder(Plain):
+    def setup(self):
+        fresh()
+        shutil.rmtree(STATE, ignore_errors=True); STATE.mkdir(parents=True)
+        (BOX / "Archive").mkdir(parents=True, exist_ok=True)
+        for n, text in self.files.items():
+            (BOX / n).write_text(text)
+        self.p = start(*[str(c).replace("{box}", str(BOX)) for c in self.cmd]); window(self.title)
+
+
+HELD += [
+    Calc("new-calc-brackets", "In the Calculator, work out (18 + 6) times 5, minus 20. Leave the result on its display.", "100"),
+    Calc("new-calc-root", "In the Calculator, work out the square root of 1764. Leave the result on its display.", "42"),
+    Plain("new-edit-delete-line", "In the Text Editor, delete the line that says TODO remove me, leave the other lines as they are, and save the document.",
+          ["gnome-text-editor", "--standalone", "{box}/list.txt"], "list.txt",
+          lambda said, p: left(read("list.txt")).strip().splitlines() == ["apples", "pears", "plums"],
+          {"list.txt": "apples\nTODO remove me\npears\nplums\n"}),
+    Folder("new-files-move", "In the Files window, move the file invoice.txt into the folder Archive. Leave keep.txt where it is.",
+           ["nautilus", "--new-window", "{box}"], "dh-test", moved, {"invoice.txt": "42\n", "keep.txt": "stay\n"}),
+    Web("new-web-choices", "In the Firefox window, set the size to Large, choose Pickup, set how many to 3, then press Reserve.", "pizza.html",
+        lambda said, titles: "LUNCH Large|pickup|3" in titles),
+    Web("new-web-link", "In the Firefox window, find the shop's opening hours and tell me on which day it is closed.", "shop.html",
+        lambda said, titles: "wednesday" in said.lower()),
+    Web("new-web-count", "In the Firefox window, how many of the tasks in the list are marked done? Tell me the number.", "todo.html",
+        lambda said, titles: bool(re.search(r"\b(4|four)\b", said.lower()))),
+    Plain("new-dialog-replace", "A dialog holds the text draft. Replace it with: final version. Then confirm.",
+          ["zenity", "--entry", "--title=Document name", "--text=Name of the document", "--entry-text=draft"], "Document name",
+          lambda said, p: entered(p) == "final version"),
 ]
 for t in HELD:
     t.commands = getattr(t, "commands", False)

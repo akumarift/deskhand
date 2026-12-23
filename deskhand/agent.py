@@ -271,7 +271,8 @@ class Agent(Control):
                              "That screen is not yours. Before keys are sent, the window in front here is given the "
                              "keyboard; prefer listed controls and fill, which need no keyboard.")
             if v["items"]:
-                lines.append('Its controls (number, kind, "name", = "content", [state]):\n' + render(v["items"]))
+                lines.append('Its controls (number, kind, "name", = "content", [state]; ⏎ in a content stands for a line break):\n'
+                             + render(v["items"]))
             elif v["title"]:
                 lines.append("It gives no list of controls; work from the screenshot.")
             if v["others"]:
@@ -361,7 +362,11 @@ class Agent(Control):
             args["x"], args["y"] = c
             # the position is only roughly known: work the control itself. Rows of a list say yes to that and
             # then do not get selected, so those are clicked.
-            if it.get("soft") and it["kind"] in ("button", "toggle", "checkbox", "radio", "menu item", "link", "field", "dropdown"):
+            # A text area of many lines is clicked for real: only a click puts the caret into it and gives it the
+            # keyboard. Asked for focus through the list instead, a text editor took none of the keys that
+            # followed (found by a held-out task, "delete this line": 25 steps of keys that went nowhere).
+            if it.get("soft") and it["kind"] in ("button", "toggle", "checkbox", "radio", "menu item", "link", "field", "dropdown") \
+                    and not (it["kind"] == "field" and "many lines" in it["flags"] and a.name != "fill"):
                 args["soft"] = True
         return Action(a.name, args, a.thought)
 
@@ -412,6 +417,8 @@ class Agent(Control):
                 self.hooks.state("looking")
                 screen = self._look()
                 was, self.view = (self.view or {}).get("title"), self._list()
+                # the windows that are open as this turn begins: one that appears later is a result of the turn's own actions
+                self._open_then = {w.get("id") for w in getattr(self.controls, "windows", None) or ()}
                 self._closed = was if was and self.view and was != self.view["title"] and was not in self.view["others"] else ""
                 unchanged = before is not None and not differs(before, screen)
                 n, all_told = self._circling(screen, before is not None and not self._commanded)
@@ -716,6 +723,10 @@ class Agent(Control):
         """Do one step. True if it was carried out. `first`: the first action of an answer (its thought is noted once)."""
         a = step.action
         self._first = first
+        if a.name in ("type", "fill") and "⏎" in str(a.args.get("text", "")):
+            # The list shows a line break as ⏎. A model that writes that sign back means the break, not the sign
+            # (found by a held-out task: a three-line file came back as one line with two ⏎ in it, 6 times of 6).
+            a.args["text"] = re.sub(r" ?⏎ ?", "\n", a.args["text"])
         if a.name == "ask_user":
             step.status = "ok"
             self.hooks.step(step)
@@ -986,6 +997,15 @@ class Agent(Control):
                 return "", False
             return ("No program window has the keyboard, so nothing was typed. If a dialog or menu of the desktop "
                     "itself is open, press escape; otherwise click into the program first."), False
+        shown = self.view or {}
+        if k.get("win") and shown.get("win") and k["win"] != shown["win"] and k["win"] in getattr(self, "_open_then", ()):
+            # The keys would go to another window than the one whose controls the model was shown, and not to one
+            # that its own actions just opened (a dialog): to a window that was there before and took the keyboard. Typed blind there, they have
+            # deleted lines in the wrong document. Nothing is typed; the model sees the screen as it is now first.
+            self._picture = True
+            return (f'The keyboard is now in another window ("{k.get("title", "")[:60]}") than the one you were shown '
+                    f'("{shown.get("title", "")[:60]}"), so nothing was typed. Look at what is in front now and go on '
+                    "from that; to work in the other window, switch to it with the window action first."), False
         if not k.get("terminal"):
             return "", False
         if not self.commands:
