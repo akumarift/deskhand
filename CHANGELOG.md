@@ -1,6 +1,8 @@
 # Changes
 
 ## 0.10.10
+- A command that floods its output (more than 200 MB) is stopped; it could fill the disk.
+- A new guest who is given the name of a removed one no longer sees that earlier guest's chats: those are set aside.
 - A search pattern that would never finish (like `(a|aa)+$` on a long line) is stopped after 20 seconds. It used to hold the whole engine, Stop included. Searching now runs in a process of its own.
 - A file is written beside the old one and swapped in, so a full disk or a crash half-way leaves the old file whole, with its permissions.
 - Measured on this version: coding set 30 of 30 (6.7 s per job), held-out screen tasks 16 of 16 (8.6 s per task).

@@ -721,6 +721,9 @@ class Engine:
         name = guests.clean_name(name)
         if any(g["name"] == name for g in self.cfg.guests):
             raise ModelError(f"There is already a guest called {name}. Remove them first to make a new invitation.")
+        old = data_dir() / "guests" / name
+        if old.exists():                             # chats of an earlier guest of that name are not this one's to read
+            old.rename(old.with_name(f"{name}.removed-{int(time.time())}"))
         got = guests.invite(name, Path(__file__).resolve().parent.parent / "run")
         self.cfg.guests = self.cfg.guests + [{"name": name, "added": got["added"]}]
         self.cfg.save()

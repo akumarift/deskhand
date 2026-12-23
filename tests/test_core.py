@@ -1326,3 +1326,12 @@ def test_a_search_that_would_never_end_is_stopped(tmp_path, monkeypatch):
     with pytest.raises(ToolError, match="took longer"):
         f.search("(a|aa)+$")
     assert time.time() - t < 8
+
+
+@linux
+def test_a_command_that_floods_its_output_is_stopped():
+    import time
+    from deskhand import shell
+    t = time.time()
+    out = shell.run("yes 0123456789012345678901234567890123456789012345678901234567890123456789", lambda: False, limit=60)
+    assert "more than 200 MB" in out and time.time() - t < 40

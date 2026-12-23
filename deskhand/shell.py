@@ -83,8 +83,10 @@ def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=(), starte
                              env={**os.environ, "DESKHAND_COMMAND": "1"})   # the engine turns such programs away
         end, note = time.monotonic() + limit, ""
         while p.poll() is None:
-            if stopped() or time.monotonic() > end:
-                note = "Stopped by the user." if stopped() else f"Stopped after {limit:g} seconds."
+            flood = os.fstat(out.fileno()).st_size > 200_000_000     # "yes" and its kind would fill the disk
+            if stopped() or time.monotonic() > end or flood:
+                note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
+                        if flood else f"Stopped after {limit:g} seconds.")
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
                 except ProcessLookupError:
