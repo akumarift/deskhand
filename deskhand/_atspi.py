@@ -289,6 +289,16 @@ def act(req):
             return {"ok": bool(Atspi.Action.do_action(n, 0))}
         if how == "focus":
             return {"ok": bool(n.grab_focus())}
+        if how == "set" and n.get_value_iface() is not None and n.get_editable_text_iface() is None:
+            try:                                     # a slider or a number box: its value, kept within its range
+                want = float(str(req.get("text") or "").replace(",", ".").strip().rstrip("%"))
+            except ValueError:
+                return {"ok": False, "error": "A slider takes a number."}
+            lo, hi = Atspi.Value.get_minimum_value(n), Atspi.Value.get_maximum_value(n)
+            if hi > lo:
+                want = max(lo, min(hi, want))
+            Atspi.Value.set_current_value(n, want)
+            return {"ok": abs(Atspi.Value.get_current_value(n) - want) < max(1e-6, abs(hi - lo) / 1000 if hi > lo else 1e-6)}
         if how == "set":
             if n.get_editable_text_iface() is None or not st.contains(S.EDITABLE):
                 return {"ok": False, "error": "That control does not take text this way."}

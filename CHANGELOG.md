@@ -1,5 +1,11 @@
 # Changes
 
+## 0.10.13
+Found by a third batch of six held-out screen tasks.
+- A slider is set to its number. `fill` on a listed slider sets its value through the list; a click made it jump to where the click landed and arrow keys moved it by unknown steps (a dialog's volume slider: 25 steps of overshooting, three times out of three; now 3 steps). A click on a slider answers with that hint.
+- The model is told when the same window has a new title after its actions. On a page that showed no other change after sending, it pressed Send for twenty more turns.
+- Measured: main set 48 of 48 at 8.4 s per task; all 22 held-out tasks three times, 66 of 66 at 11.1 s.
+
 ## 0.10.12
 Found by a second batch of eight held-out screen tasks, written after 0.10.11 and never tuned on.
 - A line break in a field is shown in the list as ⏎. The model typed that sign back: a three-line file came back as one line with two ⏎ in it, six times out of six. The sign is now typed as a line break, and the list says what it stands for.

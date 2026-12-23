@@ -27,7 +27,7 @@ BY_NUMBER = {"click", "double_click", "right_click"}          # also take the nu
 # Only where the desktop gives a list of controls (see elements.py).
 LISTED = {
     "fill": ({"id": {"type": "integer"}, "text": {"type": "string"}},
-             "put text into the listed field with this number, replacing what is in it"),
+             "put text into the listed field with this number, replacing what is in it; for a listed slider, the number to set it to"),
     "window": ({"title": {"type": "string"}}, "bring another open window to the front, by its title"),
     "look": ({}, "get a screenshot with your next turn, when the list of controls is not enough"),
     "read": ({"find": {"type": "string"}}, 'get the text of the page or document in the window in front, all of it, also what '

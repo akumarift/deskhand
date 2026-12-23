@@ -1377,3 +1377,11 @@ def test_keys_do_not_go_to_another_window_than_the_one_shown():
     new = Two(controls4().items); new.now = 12
     a, o, s = run(typing(), screen=ListedScreen(new))
     assert ("type", "hello") in s.did                                                              # a dialog the turn itself opened: typed
+
+
+def test_a_slider_is_set_to_its_number_through_the_list():
+    c = Listed([{"id": 1, "kind": "slider", "name": "Volume", "value": "20", "flags": [], "box": [100, 100, 300, 20]},
+                {"id": 2, "kind": "button", "name": "OK", "value": "", "flags": [], "box": [100, 200, 40, 20]}])
+    m = Model(many({"action": "fill", "id": 1, "text": "70"}, {"action": "click", "target": "OK", "id": 2}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, screen=ListedScreen(c))
+    assert ("set", 1, "70") in c.did and not any(d[0] in ("type", "key") for d in s.did)        # no click on it, no keys

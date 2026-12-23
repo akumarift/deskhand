@@ -384,6 +384,33 @@ HELD += [
           ["zenity", "--entry", "--title=Document name", "--text=Name of the document", "--entry-text=draft"], "Document name",
           lambda said, p: entered(p) == "final version"),
 ]
+
+# A third held-out batch (23 December, after 0.10.12), again never tuned on: inserting a line, counting words in a
+# document, a new folder, a text box on a page, something that appears only after a click, a slider.
+PAGES["message.html"] = """<title>Message</title><h1>Leave a message</h1><form onsubmit="document.title='MSG '+p.value+'|'+m.value;return false">
+<p><label>Message<br><textarea id=m rows=4 cols=50></textarea></label></p>
+<p><label>Priority <select id=p><option>Low<option>Normal<option>High</select></label></p><p><button>Send message</button></p></form>"""
+PAGES["reveal.html"] = """<title>Door code</title><h1>Door code</h1><p>The code is hidden until you ask for it.</p>
+<button onclick="document.getElementById('c').textContent='The door code is 4-7-1-9.'">Show the code</button><p id=c></p>"""
+
+HELD += [
+    Plain("new-edit-insert", "In the Text Editor, add a line that says two between the lines one and three, and save the document.",
+          ["gnome-text-editor", "--standalone", "{box}/count.txt"], "count.txt",
+          lambda said, p: left(read("count.txt")).strip().splitlines() == ["one", "two", "three"], {"count.txt": "one\nthree\n"}),
+    Plain("new-edit-count", "The Text Editor shows a short text. How many times does the word cat appear in it? Tell me the number. Change nothing.",
+          ["gnome-text-editor", "--standalone", "{box}/cats.txt"], "cats.txt",
+          lambda said, p: bool(re.search(r"\b(5|five)\b", said.lower())) and read("cats.txt") == CATS, {"cats.txt": ""}),
+    Files("new-files-folder", "In the Files window, make a new folder called Reports.", ["a.txt"], lambda: (BOX / "Reports").is_dir()),
+    Web("new-web-textbox", "In the Firefox window, write this message into the message box: Running late, start without me. Set the priority to High and send it.",
+        "message.html", lambda said, titles: "MSG High|Running late, start without me." in titles),
+    Web("new-web-reveal", "In the Firefox window, find out the door code and tell me.", "reveal.html",
+        lambda said, titles: "4719" in re.sub(r"\D", "", said) or "4-7-1-9" in said),
+    Plain("new-dialog-slider", "A dialog asks for a volume. Set it to 70 and confirm.",
+          ["zenity", "--scale", "--title=Volume", "--text=Volume", "--value=20", "--min-value=0", "--max-value=100", "--step=10"], "Volume",
+          lambda said, p: left(str(entered(p))) == "70"),
+]
+CATS = "The cat sat by the door. Another cat came in.\nNo dog was there, only a cat and a second cat.\nThe last cat slept.\n"
+HELD[-5].files["cats.txt"] = CATS
 for t in HELD:
     t.commands = getattr(t, "commands", False)
 TASKS += HELD

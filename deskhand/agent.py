@@ -49,7 +49,7 @@ SEES = {True: ": the controls of the window in front as a numbered list, and a s
         False: " as a screenshot"}
 ORDER = {
     True: """{command}{n}. The keyboard (type, key) where the keyboard focus is already right, and for shortcuts.
-{m}. A listed control: click with its name in "target" and its number in "id", for example {{"action": "click", "target": "Save", "id": 14}}, or fill for a text field. Write the name first, then look up the number on that line of the list; the list is not in the order of the screen. This is exact. Prefer it to positions.
+{m}. A listed control: click with its name in "target" and its number in "id", for example {{"action": "click", "target": "Save", "id": 14}}, or fill for a text field and for a slider (fill a slider with the number it should show; a click makes it jump). Write the name first, then look up the number on that line of the list; the list is not in the order of the screen. This is exact. Prefer it to positions.
 - To find or read something on a page or in a document, use read (with the words you look for) instead of scrolling: it gives the text itself, also what is scrolled out of sight.
 {o}. A position in the screenshot (click with x and y, with "target" naming what you click), only for something that is not in the list. If you have no screenshot, use look first.""",
     False: """{command}{n}. The keyboard (type, key): typing and key combinations do not miss.
@@ -266,6 +266,8 @@ class Agent(Control):
                 lines.append(f'\nThe window "{self._closed}" has closed. If your last action was meant to confirm or '
                              "close it, that worked.")
             lines.append(f'\nWindow in front: "{v["title"]}"' if v["title"] else "\nNo program window is in front.")
+            if getattr(self, "_retitled", "") and v["title"]:
+                lines.append(f'(Its title was "{self._retitled[:80]}" before your last actions: something changed.)')
             if v.get("elsewhere"):
                 lines.append("The owner is using a window on another screen, which has the keyboard at the moment. "
                              "That screen is not yours. Before keys are sent, the window in front here is given the "
@@ -342,7 +344,7 @@ class Agent(Control):
         it = next((i for i in (self.view or {}).get("items", ()) if i["id"] == a.args["id"]), None)
         if it is None:
             raise BadAction(f'There is no control number {a.args["id"]} in the list.')
-        if a.name == "fill" and it["kind"] != "field":
+        if a.name == "fill" and it["kind"] not in ("field", "slider"):
             raise BadAction(f'Number {a.args["id"]} is not a text field. Click it, or pick the field.')
         said, name = _plain(a.args.get("target", "")), _plain(it["name"])
         if a.name != "fill" and said and name and said != name:
@@ -416,7 +418,11 @@ class Agent(Control):
                 self.past += [_Past(f"Owner's message: {w}") for w in self._new_words()]
                 self.hooks.state("looking")
                 screen = self._look()
+                before_win = (self.view or {}).get("win")
                 was, self.view = (self.view or {}).get("title"), self._list()
+                # the same window under a new title: often the only sign that something worked (a page that was sent)
+                self._retitled = was if (was and self.view and before_win and self.view.get("win") == before_win
+                                         and was != self.view["title"] and self.past) else ""
                 # the windows that are open as this turn begins: one that appears later is a result of the turn's own actions
                 self._open_then = {w.get("id") for w in getattr(self.controls, "windows", None) or ()}
                 self._closed = was if was and self.view and was != self.view["title"] and was not in self.view["others"] else ""
@@ -517,7 +523,7 @@ class Agent(Control):
             if turn.renumbered and "id" in a.args:
                 said = _plain(a.args.get("target", ""))
                 named = [it for it in self.view["items"] if said and _plain(it["name"]) == said and it["kind"] != "text"]
-                if len(named) != 1 or a.name == "fill" and named[0]["kind"] != "field":
+                if len(named) != 1 or a.name == "fill" and named[0]["kind"] not in ("field", "slider"):
                     turn.over = True                     # not sure which control it means now: it looks again
                     return
                 a = Action(a.name, {**a.args, "id": named[0]["id"]}, a.thought)
@@ -803,6 +809,8 @@ class Agent(Control):
         step.status = "ok"
         try:
             step.result = self._act(a)
+            if not step.result and a.name in ("click", "double_click", "drag") and a.args.get("kind") == "slider" and self.controls:
+                step.result = "A slider jumps to where it is clicked. To set an exact value, use fill with its number."
         except (DesktopError, OSError) as e:
             step.status, step.result = "failed", str(e)
         self.hooks.step(step)
@@ -1105,6 +1113,12 @@ class Agent(Control):
         soft = g.get("soft") and self.controls.do(g["id"], how, g.get("text", "")).get("ok") if a.name in ("fill", "click") else False
         if soft:
             pass                                   # done through the control itself, no mouse needed
+        elif a.name == "fill" and g.get("kind") == "slider":
+            # A slider is set to its number through the list. Clicked, it jumps to where the click lands, and arrow
+            # keys move it by steps nobody knows (a held-out task: 25 steps of overshooting, 3 times out of 3).
+            r = self.controls.do(g["id"], "set", g["text"])
+            if not r.get("ok"):
+                raise DesktopError(r.get("error") or "That slider could not be set this way. Drag it, or click it and use the arrow keys.")
         elif a.name == "fill":
             if "x" in g:                           # as a person would: every program notices typing
                 d.click(g["x"], g["y"], "left", 1)

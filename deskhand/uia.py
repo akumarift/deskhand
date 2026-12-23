@@ -266,6 +266,16 @@ class Uia:
                     return {"ok": True}
             return {"ok": False, "error": "That control cannot be pressed this way."}
         if how == "set":
+            try:                                     # a slider: its value, kept within its range
+                rv = c.GetRangeValuePattern() if c.ControlTypeName in ("SliderControl", "SpinnerControl") else None
+                if rv is not None and not rv.IsReadOnly:
+                    want = max(rv.Minimum, min(rv.Maximum, float(str(text).replace(",", ".").strip().rstrip("%"))))
+                    rv.SetValue(want)
+                    return {"ok": True}
+            except ValueError:
+                return {"ok": False, "error": "A slider takes a number."}
+            except Exception:
+                pass
             p = c.GetValuePattern()
             if p is None or p.IsReadOnly:
                 return {"ok": False, "error": "That control does not take text this way."}
