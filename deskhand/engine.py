@@ -91,6 +91,51 @@ class Chats:
                 for c in sorted(self.all.values(), key=lambda c: -c["changed"]) if c["items"]]
 
 
+def inside(conn) -> str:
+    """Is the program at the other end one that a model's command started? "" when not, else what gave it away.
+    Best effort: commands carry a mark in their surroundings and descend from the engine, and both can be shed by a
+    program that sets out to. It stops the cheap way in, a helper script talking to the engine as if it were you."""
+    try:
+        import struct
+        pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+    except (OSError, AttributeError, ValueError):
+        return ""
+    if pid == os.getpid():
+        return ""                                    # the engine's own process (tests do this)
+    for _ in range(40):
+        if pid <= 1:
+            return ""
+        if pid == os.getpid():
+            return "started by the engine"
+        try:
+            if b"DESKHAND_COMMAND=1" in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+                return "started by a command"
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            pid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            return ""
+    return ""
+
+
+def who(conn) -> str:
+    """A few words on the program at the other end, for the log."""
+    try:
+        import struct
+        pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        return f"process {pid} ({words[:120]})"
+    except (OSError, AttributeError, ValueError):
+        return "an unknown program"
+
+
+def note(text):
+    """One line in engine.log (the engine's own output goes there)."""
+    try:
+        print(time.strftime("%d %b %H:%M:%S"), text, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 class Viewer:
     """One connected window."""
 
@@ -198,7 +243,8 @@ class _RemoteControls:
             return None
 
     def look(self):
-        r = self._ask("look")
+        # with commands switched off, terminal windows are not offered at all on that computer either
+        r = self._ask("look", how="no_terminals" if getattr(self, "no_terminals", False) else "")
         return r if isinstance(r, dict) and "items" in r else None
 
     def do(self, number, how, text=""):
@@ -206,7 +252,7 @@ class _RemoteControls:
         return r if isinstance(r, dict) else {"ok": False, "error": "That computer did not answer."}
 
     def front(self, title):
-        return bool(self._ask("front", title=title))
+        return self._ask("front", title=title) is True     # an error comes back as a dictionary, which is not a yes
 
     def read(self, find=""):
         r = self._ask("read", text=find)
@@ -216,7 +262,8 @@ class _RemoteControls:
         self._ask("refocus")
 
     def front_title(self):
-        return self._ask("title")
+        r = self._ask("title")
+        return r if isinstance(r, str) else ""
 
     def keyboard(self):
         r = self._ask("keyboard")
@@ -484,6 +531,7 @@ class GuestSide:
 class Engine:
     def __init__(self):
         self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
+        self.cfg.grow()
         self.cfg.folder = self.cfg.folder or str(Path.home())
         if self.cfg.tuned < 1:                       # settings saved by an older version: move its old default along
             if self.cfg.image_side == 1280:
@@ -494,6 +542,7 @@ class Engine:
             self.cfg.save()
         self.lib, self.lock = Library(self.cfg), threading.RLock()
         self.viewers, self.desktop = [], None
+        self.asked = {}                                              # chat id -> when its question appeared
         self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
         self.quiet_since, self.sides = time.monotonic(), {}
@@ -533,6 +582,8 @@ class Engine:
                 self.states.pop(id_, None)
                 self.quiet_since = time.monotonic()
             else:
+                if name == "waiting" and self.states.get(id_, {}).get("name") != "waiting":
+                    self.asked[id_] = time.monotonic()
                 self.states[id_] = now
         self.tell(now)
         if name == "idle":
@@ -617,10 +668,19 @@ class Engine:
             ok["protected"] = [str(p).strip() for p in change["protected"] if str(p).strip()][:200]
         if ok.get("mode", ASK_ALL) not in (ASK_ALL, ASK_COMMANDS, ASK_NEVER):
             raise ValueError("Unknown mode")
+        order = [ASK_ALL, ASK_COMMANDS, ASK_NEVER]
+        looser = "mode" in ok and order.index(ok["mode"]) > order.index(self.cfg.mode)
+        looser = looser or (ok.get("commands") and not self.cfg.commands)
+        if looser and self.jobs:
+            # A model working on the screen could otherwise click its own leash off in a Deskhand window.
+            raise ModelError("While a model is working, Deskhand can only be told to ask more, not less. "
+                             "Stop the model or wait until it is done, then change this.")
+        if "mode" in ok and ok["mode"] != self.cfg.mode:
+            note(f"\"When to ask you\" changed from {self.cfg.mode} to {ok['mode']} by {who(v.conn)}")
         models_change = "claude_cli" in ok and bool(ok["claude_cli"]) != self.cfg.claude_cli
         self.cfg.update(ok)
         self.cfg.save()
-        self.tell({"ev": "settings", "settings": self._settings()})
+        self.tell({"ev": "settings", "settings": self._settings(), "by": v.id})
         if models_change:
             self.tell({"ev": "models", "models": self.lib.refresh()})
 
@@ -870,6 +930,9 @@ class Engine:
     def op_answer(self, v, kind, id=None, **_):
         for job in self._picked(id):
             name = self.states.get(job.chat["id"], {}).get("name")
+            if kind == "allow" and time.monotonic() - self.asked.get(job.chat["id"], 0) < 0.4:
+                v.send(self.states.get(job.chat["id"]) or {"ev": "error", "text": ""})
+                continue                             # no person reads a question that fast: a program, or a slipped click
             if (kind in ("allow", "skip") and name == "waiting") or (kind == "resume" and name in ("paused", "asking")):
                 job.agent.answer(kind)
 
@@ -904,8 +967,16 @@ class Engine:
     def serve_one(self, conn):
         v = Viewer(conn)
         try:
+            if why := inside(conn):
+                note(f"Turned away {who(conn)}: {why}. Programs a model starts may not talk to the engine.")
+                return
             with conn.makefile("r", encoding="utf-8") as lines:
-                for line in lines:
+                while True:
+                    # A line without end would fill the memory: a guest gets room for a picture, the owner for more.
+                    most = 6_000_000 if v.guest is not None or not v.known else 40_000_000
+                    line = lines.readline(most + 1)
+                    if not line or len(line) > most:
+                        break
                     req = json.loads(line)
                     if not isinstance(req, dict) or not isinstance(req.get("op"), str):
                         break                        # not ours: close the connection without fuss

@@ -269,16 +269,20 @@ class Client:
                 if "tools" in body and re.search(r"tool|jinja|template", detail, re.I):
                     self.native_tools = False
                     raise ToolsRefused
-                if schema and self.use_schema:
+                # Only when the server's complaint is about the answer's shape: any other error (a full context,
+                # a model that is loading) used to switch the shape off for good, and with it the screen agent's footing.
+                if schema and self.use_schema and re.search(r"schema|format|grammar|response_format|json", detail, re.I):
                     self.use_schema = False
                     continue
             raise ModelError(f"The model server answered with error {r.status_code}: {_message(detail)}")
-        r.encoding = "utf-8"
         parts = {}                                  # OpenAI sends tool calls in fragments
         with r:
-            for line in r.iter_lines(chunk_size=1, decode_unicode=True):   # each word as it comes
+            # Bytes cut at "\n" only, then read as text: cutting text into lines also cuts at the rare characters
+            # U+2028, U+2029 and U+0085 inside an answer, and half a line of JSON looked like a lost connection.
+            for raw in r.iter_lines(chunk_size=1, delimiter=b"\n"):       # each word as it comes
                 if gone.is_set():
                     return
+                line = raw.decode("utf-8", "replace").rstrip("\r")
                 if not line or "[DONE]" == line[5:].strip():
                     continue
                 if self.model.kind == "openai":
@@ -286,6 +290,8 @@ class Client:
                         continue
                     line = line[5:]
                 d = json.loads(line)
+                if not isinstance(d, dict):
+                    continue
                 if d.get("error"):
                     raise ModelError(_message(json.dumps(d)))
                 t = d.get("timings") or {}

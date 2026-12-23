@@ -56,17 +56,19 @@ If clicks land in the wrong place, open Models and change "Click positions". The
 
 - Keys a model types into a terminal window count as a command: with "Ask before commands" each one needs your Allow, with commands switched off they are refused, and text naming a protected place is not typed. Deskhand recognises the usual terminal programs by their window; an unusual one may not be recognised, so keep "Ask before every change" if that matters.
 - Outside the working folder, reading and writing ask in the first two settings.
-- **Stop** ends the work at once. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland).
+- **Stop** ends the work at once: nothing further is clicked or typed, and a running command is ended with what it started. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland; on Windows not while a window run as administrator has the keyboard).
+- Text that was already in a window is yours. Select-all followed by typing or deleting, and putting text into a field that already holds some, need your Allow in every setting, "Never ask" included, and the question shows what would go.
+- While a model is working, "When to ask you" can be made stricter but not looser, and commands cannot be switched on. A change made from another window shows a notice in every window, and "Never ask" from elsewhere must be confirmed at each window or it is taken back.
 - Moving the mouse on that machine pauses work that is running without asking.
 - When no window is connected, work waits after the current step.
 - A model runs with your user's rights. There is no undo, so keep important folders in git or backed up.
 
 ## Protected files
 
-Settings has a list of protected files and folders. It starts with the usual places for keys and passwords (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.password-store`, the keyring); add your own, one per line. Deskhand's own settings, which hold model keys, are always protected.
+Settings has a list of protected files and folders. It lives in `engine.json` in Deskhand's folder (`~/.local/share/deskhand`) and starts with the usual places for keys and passwords (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.password-store`, the keyring) and for saved sign-ins (`~/.git-credentials`, `~/.netrc`, `~/.config/gh`, `~/.docker/config.json`, `~/.kube`, `~/.claude`, and a few more); add your own, one per line. Deskhand's own settings, which hold model keys, are always protected.
 
 - The file tools refuse to read, list, search or change anything in a protected place, also through a link.
-- Commands: where bubblewrap works, a command runs in a box in which the protected places are empty. Where it does not (Ubuntu 24.04 blocks it by default), a command that names a protected place is refused. That stops mistakes, not a determined model.
+- Commands: where bubblewrap works, a command runs in a box in which the protected places are empty. Where it does not (Ubuntu 24.04 blocks it by default), a command that names a protected place is refused. That stops mistakes, not a determined model. The same goes for the engine itself: a program started by a model's command is turned away when it tries to talk to the engine (to press Allow for itself, say), but it runs as your user, and a program that sets out to hide where it came from can get past that. For work you do not trust, use "Ask before every change" and read each command.
 - A model that uses the mouse and keyboard is told to leave these places alone. Nothing can enforce that for clicks, so watch the screen and use Stop.
 - For files that must be safe whatever happens, keep a backup the machine cannot reach.
 
@@ -134,9 +136,10 @@ If you switch the keyboard layout on the model machine while Deskhand is running
 
 ## Tests
 
-    pip install pytest && python -m pytest tests
+    python -m pip install pytest
+    python -m pytest tests
 
-The engine tests use port 11434, so stop Ollama first.
+Use the Python of Deskhand's own environment (`venv/bin/python`, on Windows `venv\Scripts\python`). The engine tests use port 11434, so stop Ollama first. Most tests are for the machine with the models and are skipped on Windows.
 
 ## Licence
 

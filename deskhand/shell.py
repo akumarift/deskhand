@@ -1,5 +1,6 @@
 """Runs one terminal command, with a time limit, a working Stop, and the owner's protected places kept out."""
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,12 @@ def fenced() -> bool:
 def refusal(command: str, locked, typed=False) -> str:
     """Without the box, the next best thing: refuse a command that names a protected place. "" = fine.
     `typed`: the text goes into a terminal window by keyboard, where no box applies."""
+    # Ways round the box, or to the engine itself, are refused with or without it. The words are checked, no more:
+    # a determined program finds another way, and the README says so.
+    if re.search(r"engine\.sock|/proc/[^\s/]+/(root|cwd)\b|\bsystemd-run\b|\bdeskhand(\.exe)?\s+(bridge|bridge-guest|quit|engine)\b"
+                 r"|-m\s+deskhand\b|DESKHAND_COMMAND", command):
+        return ("Not run: this command reaches for Deskhand's own engine or steps outside the place commands run in. "
+                "Deskhand does not do that. Say so if the task needs it.")
     if fenced() and not typed:
         return ""
     home = Path.home()
@@ -72,7 +79,8 @@ def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=(), starte
     # Output goes to a file, not a pipe, so "firefox &" does not hold us until it closes.
     with tempfile.TemporaryFile() as out:
         p = subprocess.Popen(_argv(command, locked), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                             cwd=cwd or Path.home(), start_new_session=True)
+                             cwd=cwd or Path.home(), start_new_session=True,
+                             env={**os.environ, "DESKHAND_COMMAND": "1"})   # the engine turns such programs away
         end, note = time.monotonic() + limit, ""
         while p.poll() is None:
             if stopped() or time.monotonic() > end:
@@ -81,7 +89,10 @@ def run(command: str, stopped, cwd=None, limit: float = LIMIT, locked=(), starte
                     os.killpg(p.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                p.wait(5)
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    note += " It did not end when told to and may still be running."
                 break
             time.sleep(0.05)
         if started is not None:

@@ -50,9 +50,12 @@ READERS = {"list_files", "read_file", "search"}
 NOTES = {"remember", "forget"}
 FREE = {"plan"}                               # changes nothing on the computer: never asks, never fails the turn
 # Files that the system runs by itself: changing one is as good as running a command.
-STARTUP = re.compile(r"(^|/)\.(bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|xprofile|xsessionrc|"
-                     r"pam_environment|inputrc|gitconfig)$|(^|/)\.config/(autostart|systemd|fish|git)(/|$)|"
-                     r"(^|/)\.local/(bin|share/applications)(/|$)|(^|/)\.git/hooks(/|$)|(^|/)\.vscode/tasks\.json$")
+STARTUP = re.compile(r"(^|/)\.(bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|xprofile|"
+                     r"xsessionrc|xinitrc|xsession|pam_environment|inputrc|gitconfig|envrc|npmrc|pythonrc|pythonstartup)$|"
+                     r"(^|/)\.config/(autostart|systemd|fish|git|environment\.d)(/|$)|"
+                     r"(^|/)\.local/(bin|share/applications)(/|$)|(^|/)\.git/(hooks(/|$)|config$)|(^|/)\.vscode/tasks\.json$|"
+                     r"(^|/)bin/[^/]+$|(^|/)site-packages/[^/]+\.pth$|(^|/)sitecustomize\.py$|(^|/)usercustomize\.py$|"
+                     r"/Start Menu/Programs/Startup/|(^|/)Microsoft\.PowerShell_profile\.ps1$|(^|/)profile\.ps1$", re.I)
 SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build"}
 
 
@@ -170,7 +173,7 @@ class Files:
         return any(f == r or f.is_relative_to(r) for r in self.locked_roots)
 
     def runs_itself(self, p) -> bool:
-        return bool(STARTUP.search(str(self.path(p))))
+        return bool(STARTUP.search(self.path(p).as_posix()))    # as_posix: on Windows the path has backslashes
 
     def free(self, p) -> Path:
         """The path, unless the owner has protected it."""

@@ -3,6 +3,7 @@ The engine on the machine with the models asks for a screenshot or a click; this
 Nothing here runs unless the owner switched it on for that machine in this window."""
 import base64
 import io
+import os
 import sys
 import time
 
@@ -164,6 +165,23 @@ def type_windows(text, pause=0.008):
     return len(keys)
 
 
+def _foreground():
+    """{"title", "terminal", "own"} of the window that has the keyboard on Windows, without the uiautomation package."""
+    import ctypes
+    import re
+    u = ctypes.windll.user32
+    h = u.GetForegroundWindow()
+    if not h:
+        return {"title": "", "terminal": False, "own": True}
+    title, cls, pid = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256), ctypes.c_ulong(0)
+    u.GetWindowTextW(h, title, 512)
+    u.GetClassNameW(h, cls, 256)
+    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    term = re.search(r"CASCADIA_HOSTING_WINDOW_CLASS|ConsoleWindowClass|mintty|PuTTY|VirtualConsoleClass", cls.value, re.I) \
+        or re.search(r"powershell|command prompt|cmd\.exe|windows terminal|\bwsl\b|git bash|\bpwsh\b", title.value, re.I)
+    return {"title": title.value, "terminal": bool(term), "own": pid.value == os.getpid()}
+
+
 class Hands:
     def __init__(self):
         self.x = None
@@ -258,9 +276,29 @@ class Hands:
         return [int(x) - self.left, int(y) - self.top]
 
     def move(self, x, y):
-        self.mouse.position = (self.left + int(x), self.top + int(y))
+        # never off the screen that is worked on: the owner's other monitor is theirs
+        x, y = max(0, min(self.size[0] - 1, int(x))), max(0, min(self.size[1] - 1, int(y)))
+        self.mouse.position = (self.left + x, self.top + y)
+
+    def _own_window_at(self, x, y) -> bool:
+        """Is the point on a window of Deskhand itself (its main window, a dialog, the panel)? Windows only."""
+        if sys.platform != "win32":
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u, pid = ctypes.windll.user32, ctypes.c_ulong(0)
+            u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+            h = u.WindowFromPoint(wintypes.POINT(self.left + int(x), self.top + int(y)))
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            return bool(h) and pid.value == os.getpid()
+        except Exception:
+            return False
 
     def click(self, x, y, button="left", count=1):
+        if self._own_window_at(x, y):
+            raise DesktopError("That is one of Deskhand's own windows. A model does not click there: its settings and "
+                               "its Allow button are the owner's.")
         self.move(x, y)
         time.sleep(0.05)
         self.mouse.click(getattr(self._ms.Button, "right" if button == "right" else "left"), max(1, min(3, int(count))))
@@ -335,8 +373,11 @@ class Hands:
         """look | do | front | refocus | title | keyboard. None where this computer gives no list."""
         c = self._controls()
         if not c:
-            return None
+            # No list of controls here (the package for it is missing): at least say which window has the
+            # keyboard, so that keys are never typed blind into a terminal.
+            return _foreground() if what == "keyboard" and sys.platform == "win32" else None
         if what == "look":
+            c.no_terminals = how == "no_terminals"
             return c.look()
         if what == "do":
             return c.do(number, how, text) if how in ("alive", "press", "set", "focus") else None

@@ -9,6 +9,10 @@ from pathlib import Path
 ASK_ALL, ASK_COMMANDS, ASK_NEVER = "ask_all", "ask_commands", "ask_never"
 # Places no model may read or change, until the owner says otherwise in Settings.
 PROTECTED = ["~/.ssh", "~/.gnupg", "~/.aws", "~/.password-store", "~/.local/share/keyrings"]
+# Added in 0.10.8, also to lists made before it (once: what the owner takes out again stays out). Files that hold
+# sign-ins, which a model working in the home folder could otherwise read without anyone being asked.
+PROTECTED_2 = ["~/.git-credentials", "~/.netrc", "~/.config/gh", "~/.docker/config.json", "~/.kube", "~/.claude",
+               "~/.claude.json", "~/.ollama/id_ed25519", "~/.npmrc", "~/.pypirc", "~/.azure", "~/.config/gcloud"]
 
 
 def data_dir() -> Path:
@@ -82,8 +86,16 @@ class Settings(_Stored):
     folder: str = ""
     servers: list = field(default_factory=list)   # [{"url", "key"}]
     protected: list = field(default_factory=lambda: list(PROTECTED))
+    protected_set: int = 1        # which of the built-in lists above have been added already
     guests: list = field(default_factory=list)    # [{"name", "added"}]: people invited to chat, nothing more
     models: dict = field(default_factory=dict)    # id -> {"nick", "context", "coords", "think", "vision", "hidden"}
+
+    def grow(self) -> None:
+        """Add the protected places that came with a later version to a list made before it, once."""
+        if self.protected_set < 2:
+            self.protected = list(self.protected) + [p for p in PROTECTED_2 if p not in self.protected]
+            self.protected_set = 2
+            self.save()
 
     def locked(self) -> list:
         """The protected places as real paths. Deskhand's own folder is always one: it holds the model keys."""

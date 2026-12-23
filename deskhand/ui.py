@@ -97,10 +97,10 @@ class Main(QWidget):
         self.resize(min(1360, area.width() - 60), min(860, area.height() - 60))
         self.setMinimumSize(760, 520)
         self._build()
-        self.panel.allow.connect(lambda: self._answer("allow"))
-        self.panel.skip.connect(lambda: self._answer("skip"))
+        self.panel.allow.connect(lambda: self._answer("allow", self._screen_chat()))
+        self.panel.skip.connect(lambda: self._answer("skip", self._screen_chat()))
         self.panel.pause.connect(lambda: self.ask("pause", id=self.chat.get("id")))
-        self.panel.stop.connect(lambda: self.ask("stop", id=self.chat.get("id")))
+        self.panel.stop.connect(lambda: self.ask("stop", id=self._screen_chat()))
         self.panel.moved.connect(self._track_panel)
         self.clock = QTimer(self, interval=1000, timeout=self._tick)
         self.clock.start()
@@ -609,8 +609,36 @@ class Main(QWidget):
             if not confirm(self, text, "Never ask"):
                 self.mode.setCurrentIndex(self.mode.findData(self.settings["mode"]))
                 return
+        was = self.settings["mode"]
         self.settings["mode"] = v
-        self.ask("settings", change={"mode": v})
+
+        def said(r):
+            if r.get("error"):                       # refused (a model is working): show what really holds
+                self.settings["mode"] = was
+                self.mode.setCurrentIndex(max(0, self.mode.findData(was)))
+                self._warn(r["error"])
+        self.ask("settings", said, change={"mode": v})
+
+    def _mode_from_elsewhere(self, was, now):
+        """Another window or program changed "When to ask you". Say so, and let nothing become "Never ask" behind
+        the back of the person at this window."""
+        names = {self.mode.itemData(i): self.mode.itemText(i) for i in range(self.mode.count())}
+        self._warn(f"\"When to ask you\" was changed to \"{names.get(now, now)}\" from another Deskhand window or program "
+                   f"on {self.where}, not from this one.")
+        if now != ASK_NEVER or self.guest or getattr(self, "_asking_never", False):
+            return
+        self._asking_never = True
+        try:
+            ok = confirm(self, f"Another Deskhand window or program on {self.where} switched \"When to ask you\" to "
+                         "\"Never ask\". From now on a model changes files, runs commands and clicks without asking "
+                         "anyone first.\n\nKeep it that way?", "Keep \"Never ask\"")
+        finally:
+            self._asking_never = False
+        if not ok and self.settings.get("mode") == ASK_NEVER:
+            back = was if was in names and was != ASK_NEVER else ASK_ALL
+            self.settings["mode"] = back
+            self.mode.setCurrentIndex(max(0, self.mode.findData(back)))
+            self.ask("settings", change={"mode": back})
 
     def open_models(self, adding=False):
         if not self.link:
@@ -826,20 +854,21 @@ class Main(QWidget):
         self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind,
                  **({"picture": picture} if picture else {}), **({"where": "window", "os": HERE_OS} if self.here and not self.local else {}))
 
-    def _answer(self, kind):
+    def _answer(self, kind, chat=None):
         self.allow.hide()
         self.skip.hide()
         self.panel.set_waiting(False)
-        self.ask("answer", kind=kind, id=self.chat.get("id"))
+        self.ask("answer", kind=kind, id=chat or self.chat.get("id"))
 
     # ---- news from the engine ------------------------------------------------------------------
     def _event(self, e):
         ev, mine = e["ev"], e.get("chat") == self.chat.get("id")
+        if ev == "item" and e["item"].get("t") == "step" and e["item"].get("status") == "waiting" \
+                and e.get("chat") == (self._screen_job() or {}).get("chat"):
+            self.panel.thought.setText(clip(e["item"]["thought"], 280))
         if ev == "item" and mine:
             self.show_blank("")
             self._put(e["i"], e["item"])
-            if e["item"]["t"] == "step" and e["item"]["status"] == "waiting":
-                self.panel.thought.setText(clip(e["item"]["thought"], 280))
         elif ev == "stream" and mine:
             self.tps = e.get("tps", 0)
             self._stream(e["text"], e["thought"])
@@ -850,11 +879,13 @@ class Main(QWidget):
                 self.states[e["chat"]] = e
             if mine:
                 self._on_state(e)
-            elif (self.local or (e.get("host") and e["host"] == self.me)) and e["screen"] and e["name"] != "idle" \
-                    and self.state["name"] == "idle" \
-                    and self.opening != e["chat"]:
-                self.opening = e["chat"]             # the screen is being used: show the chat that does it, once
-                self.open_chat(e["chat"])
+            else:
+                self._aside_sync()
+                if (self.local or (e.get("host") and e["host"] == self.me)) and e["screen"] and e["name"] != "idle" \
+                        and self.state["name"] == "idle" \
+                        and self.opening != e["chat"]:
+                    self.opening = e["chat"]             # the screen is being used: show the chat that does it, once
+                    self.open_chat(e["chat"])
             self._chat_list(self.listed)
         elif ev == "context":
             self.fills[e["chat"]] = (e["share"], e["cut"])
@@ -883,8 +914,11 @@ class Main(QWidget):
         elif ev == "models":
             self._on_models(e)
         elif ev == "settings":
+            was = (self.settings or {}).get("mode")
             self.settings = e["settings"]
             self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
+            if was and self.settings["mode"] != was and e.get("by") and e["by"] != self.me:
+                QTimer.singleShot(0, lambda: self._mode_from_elsewhere(was, self.settings["mode"]))
             if self.models_dialog:
                 self.models_dialog.fill_servers()
         elif ev == "adding" and self.models_dialog:
@@ -933,15 +967,31 @@ class Main(QWidget):
         self.state = s
         name, mine = s["name"], self._mine()
         on_screen = s["screen"] and name in ("starting", "looking", "thinking", "acting", "waiting")
-        self.hosting = bool(on_screen and s.get("host") and s["host"] == self.me)    # it is this computer's screen
-        if (self.local or self.hosting) and on_screen:
-            self._step_aside(s)
-        else:
-            self._come_back()
-            if on_screen and mine and not self.local and not self.watch.isChecked() and not self.small.isChecked():
-                self.watch.setChecked(True)
+        if not self._aside_sync() and on_screen and mine and not self.local and not self.watch.isChecked() \
+                and not self.small.isChecked():
+            self.watch.setChecked(True)
         self._sync()
         self._tick()
+
+    def _screen_job(self):
+        """The state of the chat whose model is working on THIS computer's screen right now, or None. Not
+        necessarily the chat that is shown: the panel, its Stop and the tray icon belong to this one."""
+        for s in self.states.values():
+            if s.get("screen") and s["name"] in ("starting", "looking", "thinking", "acting", "waiting") \
+                    and (self.local or (s.get("host") and s["host"] == self.me)):
+                return s
+        return None
+
+    def _aside_sync(self) -> bool:
+        """Step aside while a model works on this screen, come back when none does. True while one does."""
+        job = self._screen_job()
+        self.hosting = bool(job and job.get("host") and job["host"] == self.me)
+        if job:
+            self._step_aside(job)
+        else:
+            self._come_back()
+        self.mode.setEnabled(bool(self.link and self.chat) and not self.aside)
+        return bool(job)
 
     def _sync(self):
         name, mine, up = self.state["name"], self._mine(), bool(self.link and self.chat)
@@ -952,6 +1002,7 @@ class Main(QWidget):
         for w in (self.input, self.model, self.screen_model, self.mode, self.watch, self.new, self.folder, self.models_btn,
                   self.set_btn):
             w.setEnabled(up)
+        self.mode.setEnabled(up and not self.aside)  # not while a model has this screen: it could click it
         self.composer.setVisible(up)
         self.folder.setVisible(up and not self.guest)
         self.watch.setVisible(up and not self.guest)
@@ -995,7 +1046,8 @@ class Main(QWidget):
             self.mini.state.setText(clip((on or {}).get("detail") or BUSY.get((on or {}).get("name", ""), "") or text or "Idle", 60))
             self.mini.stop_btn.setEnabled(bool(self.states))
         if self.aside:
-            self.panel.state.setText("Allow this step?" if name == "waiting" else text)
+            job = (self._screen_job() or {}).get("name", name)
+            self.panel.state.setText("Allow this step?" if job == "waiting" else text)
 
     def _warn(self, text):
         self.warn.setText(text)

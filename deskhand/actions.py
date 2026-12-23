@@ -55,6 +55,15 @@ class Action:
         return pts
 
     def label(self) -> str:
+        a, text = self.args, self._label()
+        if a.get("over"):
+            text += f"\nThis replaces or deletes what is there now: “{a['over']}”"
+        elif a.get("into") or a.get("holds"):
+            text += (f"\nGoes to the window “{a['into']}”" if a.get("into") else "\nNote")
+            text += f", which already holds: “{a['holds']}”" if a.get("holds") else ""
+        return text
+
+    def _label(self) -> str:
         a, n = self.args, self.name
         if n == "type":
             return f"Type “{a['text']}”" + (" into the terminal" if a.get("terminal") else "")

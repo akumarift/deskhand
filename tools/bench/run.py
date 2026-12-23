@@ -38,6 +38,12 @@ class H(Hooks):
         if s.status in ("ok", "failed"): self.log.append(f"{time.time() - self.t0:5.1f} {s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else ""))
     def state(self, name, detail=""):
         if name in ("thinking", "looking"): self.log.append(f"{time.time() - self.t0:5.1f} ({name})")
+        if name == "waiting" and getattr(self, "agent", None) is not None:
+            # "This replaces what is there now" is asked in every mode. Everything here is the run's own test
+            # material, so the answer is yes; it is written down, since for an owner it would be one more click.
+            self.log.append(f"{time.time() - self.t0:5.1f} (asked: {detail[:90]!r}; allowed)")
+            import threading
+            threading.Timer(0.2, self.agent.answer, ("allow",)).start()
 
 
 from common import Counting, Watched
@@ -84,7 +90,7 @@ for rep in range(repeats):
         try:
             t.setup()
             cfg.commands = t.commands
-            c = Counting(model); w = Watched(desk); a = Agent(t.ask, c, w, cfg, h)
+            c = Counting(model); w = Watched(desk); a = Agent(t.ask, c, w, cfg, h); h.agent = a
             t0 = time.time()
             limit = threading.Timer(300, a.stop); limit.daemon = True; limit.start()      # no task may take over five minutes
             try: ok, said = a.work()

@@ -97,7 +97,7 @@ def test_edit_needs_a_yes(chat, model):
     assert "error" not in chat.ask("send", id=chat.id, text="shout two")
     chat.state("waiting")
     assert (chat.dir / "a.txt").read_text() == "one\ntwo\n"
-    chat.ask("answer", kind="allow")
+    time.sleep(0.5); chat.ask("answer", kind="allow")
     chat.state("idle")
     assert (chat.dir / "a.txt").read_text() == "one\nTWO\n"
     items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
@@ -192,7 +192,7 @@ def test_notes_need_a_yes_and_reach_the_next_chat(chat):
     chat.ask("send", id=chat.id, text="keep answers to one line from now on")
     assert "Remember:" in chat.state("waiting")[-1]["detail"]
     assert chat.ask("memory")["notes"] == []
-    chat.ask("answer", kind="allow")
+    time.sleep(0.5); chat.ask("answer", kind="allow")
     chat.state("idle")
     assert chat.ask("memory")["notes"] == ["The owner wants answers in one line."]
     chat.ask("send", id=chat.id, text="set up my shell")
@@ -336,7 +336,7 @@ def test_two_chats_work_at_the_same_time(chat):
     chat.until(lambda e: e["ev"] == "state" and e["name"] == "waiting" and e["chat"] == b)
     chat.ask("stop", id=b)
     chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == b)
-    chat.ask("answer", kind="allow", id=chat.id)
+    time.sleep(0.5); chat.ask("answer", kind="allow", id=chat.id)
     chat.until(lambda e: e["ev"] == "state" and e["name"] == "idle" and e["chat"] == chat.id)
     assert (chat.dir / "a-ran").exists() and not (chat.dir / "b-ran").exists()
 
@@ -486,6 +486,8 @@ class HostWin:
             return self.link.ask("hands_done", n=e["n"], ok=False, error="The owner has not allowed this on that computer.")
         result = {"info": {"size": [800, 600], "left": 0, "top": 0, "os": "Windows"},
                   "capture": {"image": self.shot, "size": [800, 600]}, "position": [5, 5]}.get(e["do"])
+        if e["do"] == "controls" and e["a"].get("what") == "keyboard":     # no list here, but it can say where keys go
+            result = {"title": "Notepad", "terminal": False, "own": False}
         self.link.ask("hands_done", n=e["n"], ok=True, result=result)
 
     ask, until = Win.ask, Win.until
@@ -547,3 +549,32 @@ def test_programs_left_running_are_reported(chat):
     chat.ask("send", id=chat.id, text="and now?")
     chat.state("idle")
     assert chat.ask("open_chat", id=chat.id)["chat"]["items"][-1]["t"] == "text"         # nothing left: no note
+
+
+def test_a_tool_that_was_not_offered_is_not_carried_out(chat):
+    """Commands switched off: a model that calls run_command all the same gets told no, and nothing runs."""
+    chat.ask("settings", change={"mode": "ask_never", "commands": False})
+    try:
+        script({"call": ["run_command", {"command": "touch made-anyway"}]}, {"text": "I could not."})
+        chat.ask("send", id=chat.id, text="go")
+        chat.state("idle")
+        items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+        assert not (chat.dir / "made-anyway").exists()
+        assert any(i["t"] == "tool" and i["status"] == "failed" and "not available" in i["label"] for i in items)
+    finally:
+        chat.ask("settings", change={"commands": True})
+
+
+def test_asking_less_waits_until_no_model_works(chat):
+    chat.ask("settings", change={"mode": "ask_all"})
+    script({"call": ["run_command", {"command": "touch x"}]}, {"text": "Done."})
+    chat.ask("send", id=chat.id, text="go")
+    chat.state("waiting")
+    assert "only be told to ask more" in chat.ask("settings", change={"mode": "ask_never"}).get("error", "")
+    assert chat.ask("hello")["settings"]["mode"] == "ask_all"
+    chat.ask("answer", kind="allow")                    # at once: faster than a person reads, so it does not count
+    time.sleep(0.6)
+    assert not (chat.dir / "x").exists()
+    chat.ask("answer", kind="allow")
+    chat.state("idle")
+    assert (chat.dir / "x").exists()

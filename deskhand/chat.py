@@ -225,7 +225,9 @@ class ChatAgent(Control):
             except Cancelled:
                 self._check()
                 raise
-        text, calls = r.text, [(n, a if isinstance(a, dict) else {}) for _, n, a in r.calls]
+        # Only the tools offered this turn: a model that calls run_command with commands switched off, or a tool it
+        # remembers from elsewhere, gets told so instead of having it carried out.
+        text, calls = r.text, [(n if n in self.names else "\0" + str(n), a if isinstance(a, dict) else {}) for _, n, a in r.calls]
         if self.guest:
             calls = []                                   # whatever the model asks for, a guest's chat does nothing
         if not calls and (found := find_call(text, self.names)):
@@ -243,6 +245,13 @@ class ChatAgent(Control):
 
     def _use(self, name, args):
         """Carry out one tool call, asking first where the owner wants to be asked."""
+        if name not in self.names:
+            shown = str(name).lstrip("\0")[:40]
+            it = {"t": "tool", "n": len(self.items), "name": shown, "args": {}, "label": f"{shown} (not available)",
+                  "status": "failed", "result": f"There is no tool {shown} here. The owner has it switched off, or it does "
+                  "not exist. Do not try another way round: say what you could not do.", "diff": ""}
+            self.hooks.add(it)
+            return it["result"]
         if name == "plan" and (shown := self._replan(args)):
             return shown
         it = {"t": "tool", "n": len(self.items), "name": name, "args": args, "label": label(name, args),

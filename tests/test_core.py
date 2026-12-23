@@ -797,7 +797,7 @@ def test_fill_types_and_every_step_still_asks():
     a, o, s = run(m, o, mode=ASK_ALL, screen=ListedScreen(c))
     assert s.did == [("click", 200, 210, "left", 1), ("key", "ctrl+a"), ("type", "Ada"), ("click", 110, 310, "left", 1)]
     assert sum(1 for n, _ in o.states if n == "waiting") == 2                                      # one Allow per action, as before
-    assert o.states[[n for n, _ in o.states].index("waiting")][1] == "Put “Ada” into field \"Name\""
+    assert o.states[[n for n, _ in o.states].index("waiting")][1] .startswith("Put “Ada” into field \"Name\"")
 
 
 def test_the_same_thing_twice_without_effect_asks_for_another_way():
@@ -1219,3 +1219,40 @@ def test_a_file_changed_since_it_was_read_is_read_again(tmp_path):
     a._saw("notes.txt"); assert a._seen("notes.txt")
     time.sleep(0.02); f.write_text("the owner changed it\n")
     assert not a._seen("notes.txt")
+
+
+def test_the_owners_own_text_is_asked_for_in_every_mode():
+    """Found on the owner's PC: Notepad opened with their unsaved note, and the model went for ctrl+a to start clean."""
+    def screen(value):
+        c = controls4()
+        f = next(i for i in c.items if i["kind"] == "field")
+        f["value"], f["flags"] = value, list(f["flags"]) + ["focused"]
+        return c
+    wipe = lambda: Model(many({"action": "key", "keys": "ctrl+a"}), many({"action": "type", "text": "hello"}),
+                         many({"action": "done", "text": "ok"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(wipe(), Owner(("skip",)), mode=ASK_NEVER, screen=ListedScreen(screen("my private note")))
+    asked = [d for n, d in o.states if n == "waiting"]
+    assert len(asked) == 1 and "my private note" in asked[0] and ("type", "hello") not in s.did     # "never ask" asks here, and No is No
+    a, o, s = run(wipe(), Owner(), mode=ASK_NEVER, screen=ListedScreen(screen("")))
+    assert ("type", "hello") in s.did and not any(n == "waiting" for n, _ in o.states)              # an empty field: nothing to lose
+    m = Model(many({"action": "fill", "id": 3, "text": "Ada"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, Owner(("skip",)), mode=ASK_NEVER, screen=ListedScreen(screen("Grace Hopper")))
+    assert [d for n, d in o.states if n == "waiting"] and "Grace Hopper" in [d for n, d in o.states if n == "waiting"][0]
+    assert not any(d[0] == "type" for d in s.did)
+
+
+def test_ways_to_the_engine_are_refused_as_commands():
+    from deskhand import shell
+    for c in ("python3 -c 'import socket' ~/.local/share/deskhand/engine.sock", "cat /proc/123/root/home/x/.ssh/id",
+              "systemd-run --user --pipe cat ~/.ssh/id_ed25519", "deskhand bridge", "python -m deskhand bridge"):
+        assert "Not run" in shell.refusal(c, []), c
+    assert shell.refusal("ls -la", []) == ""
+
+
+def test_more_files_that_run_by_themselves():
+    from deskhand.tools import STARTUP
+    for p in ("/home/u/bin/tool", "/home/u/.bash_aliases", "/home/u/.config/environment.d/x.conf", "/home/u/.xinitrc",
+              "/p/venv/lib/python3.12/site-packages/evil.pth", "/p/.git/config", "/p/.envrc",
+              "C:/Users/u/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.bat"):
+        assert STARTUP.search(p), p
+    assert not STARTUP.search("/home/u/project/notes.txt")

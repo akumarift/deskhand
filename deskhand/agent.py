@@ -34,6 +34,7 @@ Rules:
 - If your last action did not work, do it a different way instead of repeating it.
 - If the thing the task names is not there under that exact word, take what plainly means the same (of "Default" and "Dark", Default is the light one) instead of scrolling about for the word.
 - A right-click menu is usually not in the list and has to be clicked by position, which can miss. Where a key does the same, use the key on the selected item: delete (move to the trash), f2 (rename), ctrl+shift+n (new folder), enter (open), ctrl+c, ctrl+x, ctrl+v.
+- A program may open with text already in it (a note or tab from last time). That text is the owner's. Never select all of it, clear it or type over it, and do not type your text into the middle of it: open a new empty document or tab first (ctrl+n, ctrl+t), or use ask_user when the task cannot be done without touching it.
 - Saving with ctrl+s shows nothing when it works. After it, do not hunt for proof in menus or other programs: finish, and say that you saved with ctrl+s.
 - {launch}
 - A flat grey box marked in a screenshot is your owner's control panel. Never click it.
@@ -214,6 +215,7 @@ class Agent(Control):
         self.remote_shell = getattr(desktop, "shell", "") if getattr(desktop, "os", "") else ""
         self.commands = settings.commands and (not getattr(desktop, "os", "") or bool(self.remote_shell))
         self.controls = open_controls(desktop) if settings.elements else None
+        self._kb = self.controls if hasattr(self.controls, "keyboard") else None    # asked where keys go, list or no list
         if self.controls and self.controls.look() is None:      # this desktop gives no list: work from the picture
             self.controls = None
         self.listed = self.controls is not None
@@ -226,6 +228,7 @@ class Agent(Control):
         self._listing = None        # the list as it was last turn
         self._shots = []            # the screen at the start of earlier turns, small
         self.past: list[_Past] = []
+        self._typed: list[str] = []                # what Deskhand itself typed in this job
         self.steps: list[Step] = []
         self._mouse = None          # where we left the mouse; None = the owner may be moving it
 
@@ -730,7 +733,7 @@ class Agent(Control):
                               "(placing, changing or cancelling orders, moving money). Looking and reading are fine; "
                               "that part is yours to do.")
             return False
-        if a.name in ("type", "key") and self.controls:
+        if a.name in ("type", "key"):
             why, command = self._keyboard(a)
             if why:
                 step.status, step.result = "failed", why
@@ -739,8 +742,13 @@ class Agent(Control):
                 self._picture = True
                 return False
             if command:                            # keys into a terminal are a command, and are asked for like one
-                a.args["terminal"] = True
+                if command is True:                # ("unknown": nobody can tell where they go, so asked all the same)
+                    a.args["terminal"] = True
                 must_ask = self.cfg.mode != ASK_NEVER
+        if over := self._over(a):                  # the owner's own text would go: asked whatever the mode
+            a.args["over"], must_ask = over, True
+        elif must_ask and a.name in ("type", "key", "fill") and self.controls and not a.args.get("terminal"):
+            a.args.update(self._into())            # the question says where the keys will land
         self.hooks.point(a.points())
         if must_ask and a.name not in ("wait", "look", "read"):
             step.status = "waiting"
@@ -783,7 +791,64 @@ class Agent(Control):
         self.hooks.step(step)
         self.past.append(_Past(self._describe(step), step.result))
         self._mouse = None if must_ask else self.desktop.position()
+        if step.status == "ok":
+            if a.name in ("type", "fill"):
+                self._typed.append(a.args.get("text", ""))
+            if a.args.get("over") or a.name not in ("key", "wait", "look", "read"):
+                self._selected = ""
         return True
+
+    # ---- the owner's own text ------------------------------------------------------------------
+    _selected = ""
+    WIPES = ("delete", "backspace", "ctrl+x", "ctrl+v", "enter", "return", "space", "tab", "ctrl+backspace", "ctrl+delete")
+
+    def _foreign(self, value) -> str:
+        """What of this text Deskhand did not type in this job, cut short. "" when it is all ours, or next to nothing."""
+        rest = " ".join(str(value or "").replace("⏎", " ").split())
+        for t in sorted(self._typed, key=len, reverse=True):
+            if t.strip():
+                rest = rest.replace(" ".join(t.split()), " ")
+        rest = " ".join(rest.split())
+        return (rest[:70] + ("…" if len(rest) > 70 else "")) if len(rest) >= 3 else ""
+
+    def _focused(self):
+        """(the field that has the keyboard or None, the window's title), read now."""
+        now = self._list() or {}
+        return (next((i for i in now.get("items", ()) if i["kind"] == "field" and "focused" in i["flags"]), None),
+                now.get("title", ""))
+
+    def _over(self, a) -> str:
+        """Would this action wipe out something that was there before Deskhand came? Returns a few words on what.
+        Found on the owner's PC: Notepad opened with their unsaved note in it, and the model went for ctrl+a to
+        "start clean". Select-all followed by typing or deleting, and fill over a field that holds something, are
+        asked for in every mode."""
+        if a.args.get("terminal") or a.name in ("wait", "look", "read"):
+            return ""
+        if a.name == "fill":
+            it = next((i for i in (self.view or {}).get("items", ()) if i["id"] == a.args.get("id")), None)
+            return self._foreign(it.get("value")) if it and "hidden" not in it["flags"] else ""
+        keys = str(a.args.get("keys", "")).lower().replace(" ", "")
+        if a.name == "key" and keys in ("ctrl+a", "cmd+a"):
+            field, title = self._focused() if self.controls else (None, "")
+            if field is not None:
+                self._selected = self._foreign(field.get("value"))
+            else:                                  # not a field the list knows: files in a folder, a page, a canvas
+                self._selected = f"everything selected in {title or 'this window'}"
+            return ""
+        if not self._selected:
+            return ""
+        if a.name == "type" or (a.name == "key" and (keys in self.WIPES or len(keys) == 1)):
+            return self._selected
+        return ""
+
+    def _into(self) -> dict:
+        """For the owner's Allow question: which window the keys go to, and what it already holds."""
+        try:
+            field, title = self._focused()
+        except Exception:
+            return {}
+        holds = self._foreign(field.get("value")) if field is not None and "hidden" not in field["flags"] else ""
+        return {k: v for k, v in (("into", title[:60]), ("holds", holds)) if v}
 
     def _guarded(self, a):
         """The owner's standing rules (guard.py). Works from the list of controls; without one, from the window
@@ -858,13 +923,35 @@ class Agent(Control):
 
     def _keyboard(self, a):
         """Where would these keys go? Returns (why they are not sent, whether they go into a terminal)."""
-        if not hasattr(self.controls, "keyboard"):
-            return "", False                       # this desktop cannot tell: as before
+        kb = self.controls if hasattr(self.controls, "keyboard") else getattr(self, "_kb", None)
+        if kb is None and not getattr(self.desktop, "os", "") \
+                and type(self.desktop).__name__ in ("Desktop", "Watched"):
+            try:                                   # no list of controls, but this machine's own X11 screen can tell
+                from .elements import TERMINAL, XWindows
+                self._xw = getattr(self, "_xw", None) or XWindows()
+                w = next((w for w in self._xw.all() if w.get("active")), None)
+                if w is not None and "deskhand" not in (w.get("cls") or "").lower():
+                    if not TERMINAL.search(w.get("cls") or ""):
+                        return "", False
+                    if self.commands:
+                        return "", True
+                    return ("A terminal window has the keyboard, and the owner has switched commands off, so nothing "
+                            "was typed."), False
+            except Exception:
+                pass
+        if kb is None:
+            # This desktop cannot tell where keys go. With commands switched off they could be a command typed
+            # into a terminal, so nothing is typed; with commands allowed they are asked for like one.
+            if not self.commands:
+                return ("Deskhand cannot tell here which window has the keyboard, and the owner has switched commands "
+                        "off, so nothing was typed: it could have been a terminal. Use fill or click instead."), False
+            return "", "unknown"
         k = None
         for _ in range(2):                         # it can tell, but did not answer: once more, then nothing is typed
             try:
-                self.controls.refocus()            # away from Deskhand's own windows and from ones not offered
-                k = self.controls.keyboard()
+                if kb is self.controls:
+                    kb.refocus()                   # away from Deskhand's own windows and from ones not offered
+                k = kb.keyboard()
             except Exception:
                 k = None
             if k:

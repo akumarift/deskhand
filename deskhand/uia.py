@@ -67,6 +67,8 @@ class Uia:
                 title = w.Name or ""
                 if not title or w.IsOffscreen or w.ClassName in ("Shell_TrayWnd", "Progman", "WorkerW"):
                     continue
+                if getattr(self, "no_terminals", False) and (TERMINAL.search(w.ClassName or "") or TERMINAL_TITLE.search(title)):
+                    continue                         # commands are off: a terminal is not something to switch to
                 # A window on another monitor is the owner's business: never listed, switched to or typed into.
                 # When such a window has the keyboard it counts like one of our own: keys are held back.
                 away = not self._on_screen(w)
@@ -285,7 +287,7 @@ class Uia:
         return True
 
     def front(self, title) -> bool:
-        return bool(self._run(lambda: self._front(title)))
+        return self._run(lambda: self._front(title)) is True
 
     def _refocus(self):
         self._tops_now = self._tops()
@@ -313,4 +315,5 @@ class Uia:
         def get():
             tops = [t for t in self._tops() if not t["own"]]
             return next((t["title"] for t in tops if t["active"]), tops[0]["title"] if tops else "")
-        return self._run(get)
+        r = self._run(get)
+        return r if isinstance(r, str) else ""
