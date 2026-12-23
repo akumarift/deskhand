@@ -703,3 +703,64 @@ def test_each_person_has_an_account_with_its_own_switches(chat, painter):
     assert mei3.ask("hello", local=True).get("guest") == "mei"            # back on: the same invitation works again
     for n in ("ravi", "mei"): chat.ask("remove_guest", name=n)
     chat.ask("settings", change={"image_server": ""})
+
+
+# ---- a computer of their own ---------------------------------------------------------------------
+def _boxes_here():
+    try:
+        from deskhand import box
+        return not box.available() and box.image_ready()
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _boxes_here(), reason="needs Podman and the built image for people's containers on this machine")
+def test_a_person_with_a_computer_of_their_own_works_inside_it_and_nowhere_else(chat):
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    who = "zz-test-box"
+    chat.ask("model_options", id=QWEN, options={"guests": True})
+    chat.ask("invite_guest", name=who)
+    (chat.dir / "owner-secret.txt").write_text("the owner's file")
+    try:
+        r = chat.ask("set_guest", name=who, change={"box": True, "internet": False, "memory": 1, "cpus": 1, "disk": 1})
+        me = next(g for g in r["guests"] if g["name"] == who)
+        assert me["box"] and not me["internet"] and me["memory"] == 1
+        g = Raw({"op": "guest", "name": who}); g.ask("hello", local=True)
+        c = g.ask("new_chat")["chat"]["id"]; g.ask("set_chat", id=c, change={"model": QWEN})
+        def turn(*calls):
+            script(*[{"call": list(x)} for x in calls], {"text": "Done."})
+            g.ask("send", id=c, text="go")
+            g.until(lambda e: e.get("ev") == "state" and e.get("name") == "idle", 120)
+            return [i for i in g.ask("open_chat", id=c)["chat"]["items"] if i["t"] == "tool"][-len(calls):]
+        made, ran = turn(("write_file", {"path": "hello.py", "content": "print(6 * 7)\n"}), ("run_command", {"command": "python3 hello.py; hostname; whoami"}))
+        assert made["status"] == "ok" and "+print(6 * 7)" in made["diff"]
+        assert ran["status"] == "ok" and "42" in ran["result"] and who in ran["result"]
+        from deskhand.settings import data_dir
+        assert (data_dir() / "guests" / who / "files" / "hello.py").read_text() == "print(6 * 7)\n"      # their folder, on this machine
+        # the owner's files, and the machine around the container, are not there
+        seen = turn(("read_file", {"path": str(chat.dir / "owner-secret.txt")}), ("run_command", {"command": f"cat {chat.dir}/owner-secret.txt; ls /home"}),
+                    ("run_command", {"command": "ln -s " + str(chat.dir) + " out; ls out/; curl -s -m 6 -o /dev/null -w 'web %{http_code}' https://pypi.org/simple/pip/"}))
+        assert seen[0]["status"] == "failed" and "the owner's file" not in json.dumps(seen)
+        assert "No such file" in seen[1]["result"] and "akuma" not in seen[1]["result"].replace(str(chat.dir), "")
+        inside = turn(("run_command", {"command": "id -u; touch /usr/x 2>&1; grep CapEff /proc/self/status"}),)[0]["result"]
+        assert "\n1000\n" in inside and "Read-only file system" in inside and "0000000000000000" in inside   # nobody special, on a system it cannot change
+        assert "web 200" not in seen[2]["result"]                                   # no internet until the owner gives it
+        assert "run_command" in json.dumps(seen_tools := seen_names()) and "use_screen" not in json.dumps(seen_tools) and "remember" not in json.dumps(seen_tools)
+        # an existing file has to be read before it is replaced, in there too
+        again = turn(("write_file", {"path": "hello.py", "content": "print(1)\n"}),)
+        assert again[0]["status"] == "failed" and "have not read it" in again[0]["result"]
+        # switched off: the tools are gone again, the files stay
+        chat.ask("set_guest", name=who, change={"box": False})
+        off = turn(("run_command", {"command": "echo still here"}),)
+        assert not off or off[-1]["result"] != "Exit code 0.\nstill here"
+    finally:
+        chat.ask("remove_guest", name=who)
+        import subprocess
+        left = subprocess.run(["podman", "ps", "-a", "--format", "{{.Names}}"], capture_output=True, text=True).stdout
+        assert "deskhand-" + who not in left                                        # the container is gone, at once
+        from deskhand.settings import data_dir                                      # their files are another user's: cleared as that user
+        subprocess.run(["podman", "unshare", "rm", "-rf", str(data_dir() / "guests" / who / "files")])
+
+
+def seen_names():
+    return [t["function"]["name"] for t in (seen()[-1].get("tools") or [])]

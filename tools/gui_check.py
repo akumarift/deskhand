@@ -184,6 +184,19 @@ def t_dialogs():
     close_modal_soon(models, 1200); QTest.mouseClick(win.models_btn, Qt.LeftButton); wait(lambda: "models" in notes, 10, "models dialog")
     return str(notes)
 
+def t_people():
+    """The People page against the real engine: it opens, lists the accounts, and says whether containers can be had."""
+    from deskhand.dialogs import GuestsDialog
+    seen = {}
+    def look(d):
+        end = time.time() + 5
+        while not hasattr(d, "can_box") and time.time() < end: QTest.qWait(100)
+        seen.update(rows=d.list.count(), boxes=getattr(d, "can_box", None), note=d.boxes.text(), about=d.about.text())
+        d.grab().save(f"{OUT}/8-people.png")
+    close_modal_soon(look, 1200); GuestsDialog(win).exec()
+    assert "rows" in seen and seen["boxes"] is not None, seen
+    return f"{seen['rows']} people listed; own computers possible: {seen['boxes']} {seen['note']}; '{seen['about']}'"
+
 def fresh():
     old = win.chat["id"]; QTest.mouseClick(win.new, Qt.LeftButton)
     wait(lambda: win.chat["id"] != old and not win.chat["items"] and win.state["name"] == "idle", 10, "a new chat opens")
@@ -249,7 +262,7 @@ def run():
     step("window opens on the real desktop and connects", t_start)
     before = {win.chats.item(i).data(Qt.UserRole) for i in range(win.chats.count())}
     shot("1-start")
-    for name, fn in (("working folder", t_folder), ("choose the folder by browsing", t_folder_browser), ("type a message, Enter, read the answer", t_chat), ("file edit asks, Allow button works", t_edit_with_allow),
+    for name, fn in (("working folder", t_folder), ("choose the folder by browsing", t_folder_browser), ("People page", t_people), ("type a message, Enter, read the answer", t_chat), ("file edit asks, Allow button works", t_edit_with_allow),
                      ("two chats at the same time", t_two_chats), ("round table with a second model", t_round_table), ("picture with a message", t_picture),
                      ("watch screen, pointer, large view", t_watch), ("Settings and Models dialogs open", t_dialogs),
                      ("Use the screen button and narrow layout", t_screen_button_and_layout), ("notes with kinds, protected files", t_notes_and_protection),

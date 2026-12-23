@@ -435,7 +435,7 @@ class GuestsDialog(QDialog):
         super().__init__(win)
         self.win, self.people = win, []
         self.setWindowTitle(f"People on {win.where}")
-        self.resize(640, 640)
+        self.resize(820, 700)
         self.list = QListWidget()
         self.list.setObjectName("folders")
         self.list.setMinimumHeight(150)
@@ -445,6 +445,14 @@ class GuestsDialog(QDialog):
         self.per_hour = spin(0, 200, 12, 1, " pictures an hour")
         self.apply = button("Save changes", "go", self._save)
         self.about = label("", "muted")
+        self.box = QCheckBox("Has a computer of their own")
+        self.box.setToolTip("A private container on this machine with a folder of their own. In it the model reads and "
+                            "writes their files and runs commands for them. Nothing outside it exists for them.")
+        self.internet = QCheckBox("Internet in it")
+        self.internet.setToolTip("Web pages, pip, npm, apt and git over https, through Deskhand, which refuses every "
+                                 "address on your own network. What they do online comes from your connection.")
+        self.memory, self.cpus, self.disk = spin(1, 16, 2, 1, " GB memory"), spin(1, 8, 2, 1, " processors"), spin(1, 500, 5, 1, " GB disk")
+        self.boxes = label("", "muted")
         self.name = line("", "A name for the new person, for example anna")
         self.out = QPlainTextEdit(readOnly=True)
         self.out.setPlaceholderText("The invitation appears here.")
@@ -455,7 +463,11 @@ class GuestsDialog(QDialog):
         perms.addWidget(self.images)
         perms.addWidget(self.per_hour)
         perms.addStretch()
-        perms.addWidget(self.apply)
+        own = QHBoxLayout()
+        for w in (self.box, self.internet, self.memory, self.cpus, self.disk):
+            own.addWidget(w)
+        own.addStretch()
+        own.addWidget(self.apply)
         row.addWidget(self.name, 1)
         row.addWidget(button("Invite", "go", self._invite))
         row2.addWidget(button("Remove this person", "", self._remove))
@@ -467,12 +479,15 @@ class GuestsDialog(QDialog):
         lay.addWidget(label(
             "Everyone here has an account of their own on this machine: their own chats, and what you allow them. "
             "They can chat with the models you ticked \"Guests may chat with this model\" for under Models, and have "
-            "pictures made if you allow that. Nobody here can see your files, run commands, use your screen, change "
-            "settings or see your chats. Their chats are kept on this machine, where you as its owner could read them.",
+            "pictures made if you allow that. With a computer of their own (a private container on this machine) the "
+            "model also works on their own files and runs commands for them, in there only. Nobody here can see your "
+            "files, run commands on your machine, use your screen, change settings or see your chats. Their chats are kept on this machine, where you as its owner could read them.",
             "muted"))
         lay.addWidget(self.list, 1)
         lay.addWidget(self.about)
         lay.addLayout(perms)
+        lay.addLayout(own)
+        lay.addWidget(self.boxes)
         lay.addLayout(row2)
         lay.addWidget(label("Add a person", "title"))
         lay.addLayout(row)
@@ -496,12 +511,17 @@ class GuestsDialog(QDialog):
         if r.get("error"):
             return self.news.setText(r["error"])
         keep = self._name()
+        self.can_box = "boxes" in r and not r["boxes"]
+        state = r.get("boxes_state", "")
+        self.boxes.setText(r.get("boxes") or ("Setting up the computers for people on this machine (once, a few minutes)…"
+                                              if state == "building" else ""))
         self.people = [g if isinstance(g, dict) else {"name": str(g)} for g in r.get("guests", [])]
         self.list.clear()
         for g in self.people:
             here = "connected now" if g.get("here") else self._when(g.get("seen"))
             state = "" if g.get("on", True) else "  ·  SWITCHED OFF"
-            it = QListWidgetItem(f"{g['name']}   ·   {here}   ·   {g.get('chats', 0)} chats, {g.get('pictures', 0)} pictures{state}")
+            own = f"   ·   own computer, {g.get('files', 0) / 1024 ** 3:.1f} of {g.get('disk', 5):g} GB used" if g.get("box") else ""
+            it = QListWidgetItem(f"{g['name']}   ·   {here}   ·   {g.get('chats', 0)} chats, {g.get('pictures', 0)} pictures{own}{state}")
             it.setData(Qt.UserRole, g["name"])
             self.list.addItem(it)
             if g["name"] == keep:
@@ -516,19 +536,29 @@ class GuestsDialog(QDialog):
         g = next((g for g in self.people if g["name"] == self._name()), None)
         for w in (self.on, self.images, self.per_hour, self.apply):
             w.setEnabled(g is not None and "on" in g)        # an older Deskhand on that machine knows names only
+        for w in (self.box, self.internet, self.memory, self.cpus, self.disk):
+            w.setEnabled(g is not None and "box" in g and getattr(self, "can_box", False))
         if g is None:
             return self.about.setText("Choose a person to see and change what they may do." if self.people else
                                       "Nobody has been invited yet.")
         self.on.setChecked(bool(g.get("on", True)))
         self.images.setChecked(bool(g.get("images")))
         self.per_hour.setValue(int(g.get("per_hour", 12)))
+        self.box.setChecked(bool(g.get("box")))
+        self.internet.setChecked(bool(g.get("internet")))
+        self.memory.setValue(int(g.get("memory", 2)))
+        self.cpus.setValue(int(g.get("cpus", 2)))
+        self.disk.setValue(int(g.get("disk", 5)))
         self.about.setText(f"{g['name']}: invited {str(g.get('added', ''))[:10] or 'earlier'}.")
 
     def _save(self):
         if name := self._name():
             self.win.ask("set_guest", lambda r: (self._fill(r), self.news.setText(r.get("error") or f"Saved for {name}.")),
                          name=name, change={"on": self.on.isChecked(), "images": self.images.isChecked(),
-                                            "per_hour": self.per_hour.value()})
+                                            "per_hour": self.per_hour.value(),
+                                            **({"box": self.box.isChecked(), "internet": self.internet.isChecked(),
+                                                "memory": self.memory.value(), "cpus": self.cpus.value(),
+                                                "disk": self.disk.value()} if self.box.isEnabled() else {})})
 
     def _address(self):
         m = self.win.machine.currentData()

@@ -1,5 +1,17 @@
 # Changes
 
+## 0.11.0
+A computer of their own for each person you invite.
+- On the People page a person can be given "a computer of their own": a container on the machine (Podman, run without root) with a private folder. In it the model lists, reads, searches, writes and edits their files and runs commands for them, the way it works for you, and nothing is asked, because it is theirs. Python, Node, git and the usual build tools are there; `pip` and `npm` install into their folder.
+- What is not in the container does not exist for them: your files, other users, keys, Deskhand's settings, other people's containers. Inside they are an ordinary user without special rights on a system that cannot be written to; outside, their files belong to a user id of their own, not to yours.
+- Internet is a switch per person, and it goes through Deskhand: web pages and downloads over ports 80 and 443 to public addresses pass, every private or local address is refused (this machine, your home network, your VPN). The container has no network of its own.
+- Limits per person: memory (2 GB unless you change it), processors (2), disk space (5 GB, counted as the system counts it, files and folders included), 512 processes, 32 connections at once. At most three people's commands run at the same moment. A container nobody has used for 15 minutes is stopped; it starts again in about a second with the next command.
+- Removing a person removes their container at once; their files stay in their folder on the machine. A new person under an old name never gets the old container.
+- Switched off for everyone until you tick it for a person. Needs Podman on the machine; the first use builds the system for the containers once (about 0.7 GB, a few minutes).
+- Tried: with the real model, a person's request "write a script that prints the first ten primes, run it" took 9 seconds; asked for the owner's SSH key and a service on the local network, it found neither.
+- An independent review tried to get out and to exhaust the machine from inside. It found no way to the owner's files and none through the filter to a local address, and twelve weaknesses that are fixed in this version: the person inside was root (now an ordinary user), the system inside could be filled (now read-only), the filter could be starved of connections, opening the People page reset a running container, and others.
+- Not covered: a flaw in the kernel or in Podman itself; what a person does on the internet comes from your connection; your router's own public address is not recognised as yours; there is no way yet to move files between a person's own PC and their folder except through the model.
+
 ## 0.10.18
 - A model is shown under its own name. Where a llama.cpp server says which file it loaded, Deskhand shows "Qwen4 35B A3B Uncensored" instead of the name the server was started under ("slot-b"). A name you gave it yourself under Models still wins, and nothing is changed on the server.
 

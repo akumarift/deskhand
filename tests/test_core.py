@@ -1408,3 +1408,52 @@ def test_a_model_is_called_by_the_name_of_its_file_not_its_slot():
     from deskhand.library import real_name
     assert real_name("/models/gguf/x/Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf") == "Qwen4 35B A3B Uncensored"
     assert real_name("C:\\m\\gemma-3-27b-it-Q4_K_M.gguf") == "gemma 3 27b it" and real_name("/x/phi-4.gguf") == "phi 4"
+
+
+def test_the_gate_lets_the_web_out_and_nothing_local(tmp_path, monkeypatch):
+    import socket, threading
+    from deskhand import box
+    real = socket.getaddrinfo
+    # which names count as the open internet
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", ({"good.example": "93.184.216.34", "home.example": "192.168.1.1",
+        "ts.example": "100.101.222.91", "loop.example": "127.0.0.1", "mixed.example": "93.184.216.34"}.get(host, host), 0))]
+        + ([(2, 1, 6, "", ("10.0.0.5", 0))] if host == "mixed.example" else []))
+    assert box.public("good.example") == ["93.184.216.34"]
+    for bad in ("home.example", "ts.example", "loop.example", "mixed.example", "172.22.0.1", "0.0.0.0", "169.254.1.1"):
+        assert box.public(bad) == [], bad
+    monkeypatch.setattr(socket, "getaddrinfo", real)
+    # the gate itself: a stand-in web server for "the internet", reached only by a name that counts as public
+    web = socket.socket(); web.bind(("127.0.0.1", 0)); web.listen(8)
+    def serve():
+        while True:
+            try: c, _ = web.accept()
+            except OSError: return
+            c.recv(4096); c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"); c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(box, "PORTS", {80, 443, web.getsockname()[1]})
+    monkeypatch.setattr(box, "public", lambda host: ["127.0.0.1"] if host == "good.example" else [])
+    on = {"yes": True}
+    g = box.Gate(tmp_path / "run" / "proxy.sock", lambda: on["yes"]); g.open()
+    def ask(line, wait=3):
+        c = socket.socket(socket.AF_UNIX); c.settimeout(wait); c.connect(str(g.path)); c.sendall(line.encode() + b"\r\nHost: x\r\n\r\n")
+        try: return c.recv(4096).decode("latin-1")
+        except OSError: return ""
+        finally: c.close()
+    port = web.getsockname()[1]
+    assert "200 OK" in ask(f"GET http://good.example:{port}/x HTTP/1.1") and ask(f"GET http://good.example:{port}/x HTTP/1.1").endswith("hi")
+    assert " 403 " in ask(f"GET http://home.example:{port}/ HTTP/1.1")                    # a private address
+    assert " 403 " in ask("CONNECT good.example:22 HTTP/1.1")                             # not a web port
+    assert " 400 " in ask("GET /etc/passwd HTTP/1.1")                                      # not a web address at all
+    on["yes"] = False
+    assert " 403 " in ask(f"GET http://good.example:{port}/x HTTP/1.1")                    # the owner switched the internet off
+    on["yes"] = True
+    # one person cannot hold more than their share of connections, and the gate outlives the attempt
+    held = []
+    for _ in range(box.GATE_MOST):
+        c = socket.socket(socket.AF_UNIX); c.connect(str(g.path)); held.append(c)
+    time.sleep(0.3)
+    assert " 429 " in ask(f"GET http://good.example:{port}/x HTTP/1.1")
+    for c in held: c.close()
+    time.sleep(0.5)
+    assert "200 OK" in ask(f"GET http://good.example:{port}/x HTTP/1.1")
+    g.close(); web.close()

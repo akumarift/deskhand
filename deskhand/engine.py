@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import __version__
-from . import guests, shell
+from . import box, guests, shell
 from .agent import Agent, Hooks
 from .chat import ChatAgent
 from .desktop import DesktopError, join_session, on_wayland, open_desktop
@@ -509,8 +509,14 @@ class GuestSide:
                                  else "Pick a model first.")
             job = Job(self, c)
             me = self.e.person(self.name) or {}
+            own = None
+            if me.get("box"):                        # a computer of their own: the tools work in their container
+                own = box.box(self.name, {k: me.get(k) for k in box.DEFAULTS}, tag=self.e.tag(me),
+                              internet=lambda: bool((p := self.e.person(self.name)) and p.get("on") is not False
+                                                    and p.get("box") and p.get("internet")))
             job.agent = ChatAgent(c["items"], self.folder, Client(model), Client(model), None, self.e.cfg, job,
-                                  guest=self.name, guest_images=me.get("images"), guest_per_hour=int(me.get("per_hour", 12)))
+                                  guest=self.name, guest_images=me.get("images"), guest_per_hour=int(me.get("per_hour", 12)),
+                                  box=own)
             self.job = job
         if c["title"] == "New chat":
             c["title"] = " ".join(text.split())[:60]
@@ -536,6 +542,8 @@ class Engine:
     def __init__(self):
         self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
         self.cfg.grow()
+        if any(g.get("box") for g in self.cfg.guests):
+            threading.Thread(target=box.stop_strays, daemon=True).start()
         self.cfg.folder = self.cfg.folder or str(Path.home())
         if self.cfg.tuned < 1:                       # settings saved by an older version: move its old default along
             if self.cfg.image_side == 1280:
@@ -562,6 +570,12 @@ class Engine:
     def person(self, name):
         """One guest's account: {"name", "added", "on", "images", "per_hour", "seen"}, or None."""
         return next((g for g in self.cfg.guests if g.get("name") == name), None)
+
+    @staticmethod
+    def tag(person) -> str:
+        """A short mark of one invitation, part of the container's name: a new person under an old name gets a new one."""
+        import hashlib
+        return hashlib.sha1(str(person.get("added", "")).encode()).hexdigest()[:8]
 
     def side(self, name):
         """The guest's side of things, as long as the owner still has them on the list and their account is on."""
@@ -740,14 +754,23 @@ class Engine:
                     pictures += f.read_text("utf-8", "replace").count('"picture": "')
             except OSError:
                 pass
+            files = 0
+            if g.get("box"):                         # looked at only: asking for a person's Box here would reset its limits
+                b = box.peek(g["name"])
+                folder = data_dir() / "guests" / g["name"] / "files"
+                files = b.size() if b is not None else box.usage(folder)[0] if folder.is_dir() else 0
             out.append({"name": g["name"], "added": g.get("added", ""), "on": g.get("on") is not False,
                         "images": g.get("images", self.cfg.guest_images), "per_hour": int(g.get("per_hour", 12)),
                         "seen": g.get("seen", 0), "here": any(w.guest == g["name"] for w in list(self.viewers)),
-                        "chats": chats, "pictures": pictures})
+                        "chats": chats, "pictures": pictures,
+                        "box": bool(g.get("box")), "internet": bool(g.get("internet")), "files": files,
+                        **{k: float(g.get(k) or v) for k, v in box.DEFAULTS.items()}})
         return out
 
     def op_guests(self, v, **_):
-        return {"guests": self._people()}
+        # "boxes": why people cannot have a computer of their own on this machine ("" = they can), and how far setting up is
+        return {"guests": self._people(), "boxes": box.available(), "boxes_state": box._building["state"] or
+                ("ready" if not box.available() and box.image_ready() else "")}
 
     def op_set_guest(self, v, name, change, **_):
         """Switch one person's account on or off, or change what it may do."""
@@ -760,7 +783,23 @@ class Engine:
             g["images"] = bool(change["images"])
         if "per_hour" in change:
             g["per_hour"] = max(0, min(200, int(change["per_hour"])))
+        if change.get("box") and not g.get("box"):
+            if why := box.available():
+                raise ModelError(why)
+            box.build()                              # in the background, once per version: a few minutes the first time
+        for k, lo, hi in (("memory", 0.5, 16), ("cpus", 0.5, 8), ("disk", 1, 500)):
+            if k in change:
+                g[k] = max(lo, min(hi, float(change[k])))
+        for k in ("box", "internet"):
+            if k in change:
+                g[k] = bool(change[k])
         self.cfg.save()
+        b = box.peek(name)
+        if b is not None:
+            if g.get("on") is False or not g.get("box"):
+                threading.Thread(target=b.down, daemon=True).start()
+            elif not g.get("internet"):
+                b.gate.cut()                         # what is open now is closed, not only what comes next
         if g.get("on") is False:                      # shown the door now, not at their next message
             if side := self.sides.pop(name, None):
                 side.op_stop()
@@ -787,6 +826,9 @@ class Engine:
 
     def op_remove_guest(self, v, name, **_):
         guests.remove(name)
+        gone = self.person(name)
+        if gone is not None and not box.forget(name, self.tag(gone)):          # now, and checked: the files stay in their folder
+            note(f"The container of {name} could not be removed; it carries their invitation's mark and is never reused.")
         self.cfg.guests = [g for g in self.cfg.guests if g["name"] != name]
         self.cfg.save()
         if side := self.sides.pop(name, None):
@@ -1054,6 +1096,7 @@ class Engine:
 
     def op_quit(self, v, **_):
         self.op_stop()
+        box.stop_all()
         threading.Timer(0.3, os._exit, (0,)).start()
 
     # ---- connections -------------------------------------------------------------------
@@ -1155,9 +1198,14 @@ class Engine:
         while True:
             try:
                 conn, _ = srv.accept()
-            except TimeoutError:
+            except OSError as e:
+                if not isinstance(e, TimeoutError):  # out of file handles for a moment: the engine stays up
+                    time.sleep(0.5)
+                    continue
+                box.sweep()                          # containers nobody has used for a while are stopped
                 idle = time.monotonic() - self.quiet_since > 600
                 if idle and not (self.viewers or self.jobs or self.adding):
+                    box.stop_all()
                     return
                 continue
             conn.setblocking(True)
