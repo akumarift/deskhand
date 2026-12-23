@@ -30,6 +30,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.5 | 60 of 60 (100%) | 20 of 20 | 9.5 | 4.2 | 2.7 | 81 |
 | 0.10.6 | 60 of 60 (100%) | 20 of 20 | 8.8 | 4.0 | 2.5 | 81 |
 | 0.10.7 | 60 of 60 (100%) | 20 of 20 | 10.3 | 4.2 | 2.8 | 81 |
+| 0.10.8 | 60 of 60 (100%) | 20 of 20 | 9.4 | 4.0 | 2.5 | 82 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed

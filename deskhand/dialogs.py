@@ -492,3 +492,86 @@ class GuestsDialog(QDialog):
         if self.out.toPlainText():
             QGuiApplication.clipboard().setText(self.out.toPlainText())
             self.news.setText("Copied.")
+
+
+class FolderDialog(QDialog):
+    """Choose a working folder on the machine with the models by walking through its folders."""
+
+    def __init__(self, win, start):
+        super().__init__(win)
+        self.win, self.path, self.chosen, self.dots = win, start, "", False
+        self.setWindowTitle(f"Working folder on {win.where}")
+        self.resize(620, 520)
+        self.where = line(start, "A folder on that machine, for example ~/projects/shop")
+        self.where.returnPressed.connect(lambda: self.go(self.where.text().strip()))
+        self.list = QListWidget()
+        self.list.setObjectName("folders")
+        self.list.itemActivated.connect(lambda it: self.go(it.data(Qt.UserRole)))
+        self.list.itemSelectionChanged.connect(self._picked)
+        self.news = label("", "muted")
+        self.hidden = QCheckBox("Show hidden folders")
+        self.hidden.toggled.connect(lambda on: (setattr(self, "dots", on), self._show()))
+        self.use = button("Work here", "go", self._done)
+        self.use.setDefault(False)
+        top, foot = QHBoxLayout(), QHBoxLayout()
+        self.up = button("↑  Up", "", lambda: self.go(self.parent_path))
+        top.addWidget(self.up)
+        top.addWidget(button("Home", "", lambda: self.go(self.home)))
+        top.addWidget(self.where, 1)
+        top.addWidget(button("Go", "", lambda: self.go(self.where.text().strip())))
+        foot.addWidget(self.hidden)
+        foot.addStretch()
+        foot.addWidget(button("Cancel", "", self.reject))
+        foot.addWidget(self.use)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(label("The folder this chat works in: the models read and change files there. "
+                            "Double-click a folder to open it; \"Work here\" takes the one that is open, or the one "
+                            "you have selected.", "muted"))
+        lay.addLayout(top)
+        lay.addWidget(self.list, 1)
+        lay.addWidget(self.news)
+        lay.addLayout(foot)
+        self.parent_path, self.home, self.names = "", "~", []
+        self.go(start)
+
+    def go(self, path):
+        if not path:
+            return
+        self.news.setText("Reading…")
+        self.win.ask("folders", lambda r: (self.win.warn.hide(), self._fill(r)), path=path)
+
+    def _fill(self, r):
+        if r.get("error"):
+            return self.news.setText(r["error"])
+        self.path, self.parent_path, self.home, self.names = r["path"], r["parent"], r.get("home", "~"), r["folders"]
+        self.more = r.get("more", 0)
+        self.where.setText(self.path)
+        self.up.setEnabled(bool(self.parent_path))
+        self._show()
+
+    def _show(self):
+        self.list.clear()
+        sep = "\\" if "\\" in self.path and "/" not in self.path else "/"
+        shown = [n for n in self.names if self.dots or not n.startswith(".")]
+        for n in shown:
+            it = QListWidgetItem("📁  " + n)
+            it.setData(Qt.UserRole, self.path.rstrip(sep) + sep + n)
+            self.list.addItem(it)
+        left = len(self.names) - len(shown)
+        self.news.setText(("No folders in here." if not shown else f"{len(shown)} folders.")
+                          + (f" {left} hidden ones are not shown." if left else "")
+                          + (f" {self.more} more are not listed: type the name above." if self.more else ""))
+        self._picked()
+
+    def _picked(self):
+        it = self.list.currentItem() if self.list.selectedItems() else None
+        target = it.data(Qt.UserRole) if it else self.path
+        name = target.rstrip("/").rsplit("/", 1)[-1] or target
+        self.use.setText(f"Work in “{name[:28]}”")
+
+    def _done(self):
+        it = self.list.currentItem() if self.list.selectedItems() else None
+        self.chosen = it.data(Qt.UserRole) if it else self.path
+        self.accept()

@@ -146,6 +146,8 @@ class Uia:
                     box = None
         except Exception:
             pass
+        if kind == "field" and box and box[3] > 60:
+            flags.append("many lines")               # a document or a note, not a one-line box
         if (kind == "text" and (not name or name == inside)) or (name == inside and kind in ("button", "item")):
             return None
         if not name and not value and kind not in ("field", "button", "checkbox", "dropdown", "slider"):

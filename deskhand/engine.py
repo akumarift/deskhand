@@ -806,6 +806,40 @@ class Engine:
         self.chats.delete(id)
         self.tell({"ev": "chats", "chats": self.chats.list()})
 
+    def op_folders(self, v, path="", **_):
+        """The folders inside one folder of this machine, for choosing a working folder in the window.
+        Names only, never files; protected places are neither listed nor opened."""
+        f = Path(str(path) or self.cfg.folder or "~").expanduser()
+        try:
+            f = f.resolve()
+        except OSError:
+            f = Path.home()
+        while not f.is_dir() and f != f.parent:
+            f = f.parent                             # a folder that is gone: the nearest one above it
+        locked = self.cfg.locked()
+        if any(f == r or f.is_relative_to(r) for r in locked):
+            raise ModelError(f"{f} is one of your protected places, so it is not shown.")
+        names, hidden = [], 0
+        try:
+            for e in os.scandir(f):
+                try:
+                    if not e.is_dir():
+                        continue
+                    if any(Path(e.path).resolve() == r for r in locked):
+                        continue
+                except OSError:
+                    continue
+                if e.name.startswith("."):
+                    hidden += 1
+                names.append(e.name)
+        except PermissionError:
+            raise ModelError(f"This user may not look into {f}.") from None
+        except OSError as err:
+            raise ModelError(f"{f} cannot be read: {err.strerror or err}") from None
+        names.sort(key=lambda n: (n.startswith("."), n.lower()))
+        return {"path": str(f), "parent": str(f.parent) if f.parent != f else "", "folders": names[:2000],
+                "hidden": hidden, "home": str(Path.home()), "more": max(0, len(names) - 2000)}
+
     def op_set_chat(self, v, id, change, **_):
         c = self._chat(id)
         if "partners" in change:                  # the other models at this chat's round table

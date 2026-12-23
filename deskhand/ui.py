@@ -153,7 +153,7 @@ class Main(QWidget):
 
         self.title = label("", "title", False)
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.folder = button("", "mini", self._pick_folder, "The folder this chat works in. Click to change it.")
+        self.folder = button("", "folder", self._pick_folder, "The folder this chat works in. Click to choose another.")
         self.watch = button("Watch screen", "", None)
         self.watch.setCheckable(True)
         self.watch.toggled.connect(self._watch)
@@ -755,7 +755,7 @@ class Main(QWidget):
         self._clear_rows()
         self.stick = True
         self.title.setText(self.chat["title"])
-        self.folder.setText(clip(self.chat["folder"], 44))
+        self.folder.setText("📁  " + clip(self.chat["folder"], 44))
         for i, it in enumerate(self.chat["items"]):
             self._put(i, it)
         self.show_blank("" if self.chat["items"] else "What shall we work on?")
@@ -807,10 +807,25 @@ class Main(QWidget):
     def _pick_folder(self):
         if not self.chat:
             return
-        text, ok = QInputDialog.getText(self, "Working folder", f"Folder on {self.where}:", QLineEdit.Normal,
-                                        self.chat["folder"])
-        if ok and text.strip():
-            self.ask("set_chat", id=self.chat["id"], change={"folder": text.strip()})
+        def said(r):
+            if r.get("error"):
+                self._warn(r["error"])
+
+        def typed():                                 # a machine whose Deskhand is older than the folder list
+            text, ok = QInputDialog.getText(self, "Working folder", f"Folder on {self.where}:", QLineEdit.Normal,
+                                            self.chat["folder"])
+            if ok and text.strip():
+                self.ask("set_chat", said, id=self.chat["id"], change={"folder": text.strip()})
+
+        def first(r):
+            if r.get("error"):
+                self.warn.hide()
+                return typed()
+            from .dialogs import FolderDialog
+            d = FolderDialog(self, self.chat["folder"])
+            if d.exec() and d.chosen:
+                self.ask("set_chat", said, id=self.chat["id"], change={"folder": d.chosen})
+        self.ask("folders", lambda r: first(r), path=self.chat["folder"])
 
     def show_blank(self, text, action="", do=None):
         """The middle of the window when there is no conversation to show."""
@@ -909,7 +924,7 @@ class Main(QWidget):
             self._chat_list(e["chats"])
         elif ev == "chat" and e["chat"]["id"] == self.chat.get("id"):
             self.chat.update(e["chat"])
-            self.folder.setText(clip(self.chat["folder"], 44))
+            self.folder.setText("📁  " + clip(self.chat["folder"], 44))
             self._show_models()
         elif ev == "models":
             self._on_models(e)

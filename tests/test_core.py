@@ -1226,7 +1226,7 @@ def test_the_owners_own_text_is_asked_for_in_every_mode():
     def screen(value):
         c = controls4()
         f = next(i for i in c.items if i["kind"] == "field")
-        f["value"], f["flags"] = value, list(f["flags"]) + ["focused"]
+        f["value"], f["flags"] = value, list(f["flags"]) + ["many lines"]
         return c
     wipe = lambda: Model(many({"action": "key", "keys": "ctrl+a"}), many({"action": "type", "text": "hello"}),
                          many({"action": "done", "text": "ok"}), many({"action": "done", "text": "ok"}))
@@ -1239,6 +1239,9 @@ def test_the_owners_own_text_is_asked_for_in_every_mode():
     a, o, s = run(m, Owner(("skip",)), mode=ASK_NEVER, screen=ListedScreen(screen("Grace Hopper")))
     assert [d for n, d in o.states if n == "waiting"] and "Grace Hopper" in [d for n, d in o.states if n == "waiting"][0]
     assert not any(d[0] == "type" for d in s.did)
+    m = Model(many({"action": "fill", "id": 3, "text": "note.txt"}), many({"action": "done", "text": "ok"}))
+    a, o, s = run(m, Owner(), mode=ASK_NEVER, screen=ListedScreen(controls4()))                     # a one-line box holding "old":
+    assert not any(n == "waiting" for n, _ in o.states)                                             # a file name is there to be replaced
 
 
 def test_ways_to_the_engine_are_refused_as_commands():

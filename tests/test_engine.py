@@ -578,3 +578,15 @@ def test_asking_less_waits_until_no_model_works(chat):
     chat.ask("answer", kind="allow")
     chat.state("idle")
     assert (chat.dir / "x").exists()
+
+
+def test_folders_are_listed_for_choosing_but_never_protected_ones(chat):
+    (chat.dir / "alpha").mkdir(); (chat.dir / ".git").mkdir(); (chat.dir / "file.txt").write_text("x")
+    r = chat.ask("folders", path=str(chat.dir))
+    assert r["path"] == str(chat.dir.resolve()) and "alpha" in r["folders"] and ".git" in r["folders"] and "file.txt" not in r["folders"]
+    assert r["parent"] == str(chat.dir.resolve().parent)
+    assert chat.ask("folders", path=str(chat.dir / "gone" / "deeper"))["path"] == str(chat.dir.resolve())   # the nearest that exists
+    (chat.dir / "secret").mkdir()
+    chat.ask("settings", change={"protected": [str(chat.dir / "secret")]})
+    assert "protected" in chat.ask("folders", path=str(chat.dir / "secret")).get("error", "")
+    assert "secret" not in chat.ask("folders", path=str(chat.dir))["folders"]

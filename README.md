@@ -57,7 +57,7 @@ If clicks land in the wrong place, open Models and change "Click positions". The
 - Keys a model types into a terminal window count as a command: with "Ask before commands" each one needs your Allow, with commands switched off they are refused, and text naming a protected place is not typed. Deskhand recognises the usual terminal programs by their window; an unusual one may not be recognised, so keep "Ask before every change" if that matters.
 - Outside the working folder, reading and writing ask in the first two settings.
 - **Stop** ends the work at once: nothing further is clicked or typed, and a running command is ended with what it started. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland; on Windows not while a window run as administrator has the keyboard).
-- Text that was already in a window is yours. Select-all followed by typing or deleting, and putting text into a field that already holds some, need your Allow in every setting, "Never ask" included, and the question shows what would go.
+- Text that was already in a window is yours. Select-all followed by typing or deleting, and putting text into a field that already holds some, in a note or document need your Allow in every setting, "Never ask" included, and the question shows what would go.
 - While a model is working, "When to ask you" can be made stricter but not looser, and commands cannot be switched on. A change made from another window shows a notice in every window, and "Never ask" from elsewhere must be confirmed at each window or it is taken back.
 - Moving the mouse on that machine pauses work that is running without asking.
 - When no window is connected, work waits after the current step.

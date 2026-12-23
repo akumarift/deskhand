@@ -47,6 +47,11 @@ QMenu::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
 #output {{ background: {DEEP}; border-radius: 8px; padding: 8px; }}
 #mini {{ background: transparent; border: none; color: {MUTED}; padding: 2px 6px; font-size: 12px; }}
 #mini:hover {{ color: {COPPER}; }}
+#folder {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 8px; color: {INK}; padding: 5px 12px; font-size: 12px; }}
+#folder:hover {{ border-color: {COPPER}; color: {COPPER}; }}
+#folders::item {{ padding: 7px 10px; border-radius: 6px; }}
+#folders::item:selected {{ background: {RAISED}; color: {COPPER}; }}
+#folders::item:hover:!selected {{ background: {RAISED}; }}
 QPlainTextEdit {{ border: none; background: transparent; font-size: 15px; selection-background-color: {COPPER};
                   selection-color: {ON_COPPER}; }}
 QComboBox, QLineEdit, QSpinBox {{ background: {RAISED}; border: 1px solid {LINE}; border-radius: 9px;

@@ -811,6 +811,16 @@ class Agent(Control):
         rest = " ".join(rest.split())
         return (rest[:70] + ("…" if len(rest) > 70 else "")) if len(rest) >= 3 else ""
 
+    def _owners(self, it) -> str:
+        """The owner's text in this field, if it is something to lose: a note or document (a field of many lines),
+        or a line of some length. A file name offered by a Save dialog, a search box or an address bar holds text
+        too, and replacing that is what such a field is for (measured: 9 needless questions in 72 test jobs)."""
+        if it is None or "hidden" in it["flags"]:
+            return ""
+        rest = self._foreign(it.get("value"))
+        big = "many lines" in it["flags"] or "⏎" in str(it.get("value", "")) or len(" ".join(str(it.get("value", "")).split())) >= 40
+        return rest if big else ""
+
     def _focused(self):
         """(the field that has the keyboard or None, the window's title), read now."""
         now = self._list() or {}
@@ -826,12 +836,12 @@ class Agent(Control):
             return ""
         if a.name == "fill":
             it = next((i for i in (self.view or {}).get("items", ()) if i["id"] == a.args.get("id")), None)
-            return self._foreign(it.get("value")) if it and "hidden" not in it["flags"] else ""
+            return self._owners(it)
         keys = str(a.args.get("keys", "")).lower().replace(" ", "")
         if a.name == "key" and keys in ("ctrl+a", "cmd+a"):
             field, title = self._focused() if self.controls else (None, "")
             if field is not None:
-                self._selected = self._foreign(field.get("value"))
+                self._selected = self._owners(field)
             else:                                  # not a field the list knows: files in a folder, a page, a canvas
                 self._selected = f"everything selected in {title or 'this window'}"
             return ""
