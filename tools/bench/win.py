@@ -101,6 +101,8 @@ class PcControls:
         r = self._ask("do", number=number, how=how, text=text)
         return r if isinstance(r, dict) else {"ok": False, "error": "That computer did not answer."}
     def front(self, title): return bool(self._ask("front", title=title))
+    def read(self, find=""):
+        r = self._ask("read", text=find); return r if isinstance(r, dict) and r.get("ok") else None
     def refocus(self): self._ask("refocus")
     def front_title(self): return self._ask("title")
     def keyboard(self):

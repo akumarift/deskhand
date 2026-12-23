@@ -1,4 +1,6 @@
 """Shared by the Linux and the Windows task set: counting what the model's server says, and counting wasted steps."""
+import os
+
 from deskhand.agent import differs
 from deskhand.model import Client
 
@@ -11,6 +13,7 @@ class Counting(Client):
     def ask(self, *a, **k):
         self.stats = {}
         r = super().ask(*a, **k)
+        if os.environ.get("LOUD"): print("-----", "PICTURE" if a[2] else "no picture", "\n" + a[1][-int(os.environ["LOUD"]):], "\n>>>", r, flush=True)
         self.asks += 1; self.tokens += getattr(self, "stats", {}).get("predicted_n", 0); self.ms += getattr(self, "stats", {}).get("predicted_ms", 0.0)
         return r
     def tps(self): return round(self.tokens / (self.ms / 1000), 1) if self.ms else 0

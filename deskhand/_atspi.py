@@ -35,6 +35,10 @@ WORDS = _roles((("text", "LABEL STATIC HEADING PARAGRAPH TEXT STATUS_BAR INFO_BA
                          "TITLE_BAR TERMINAL DOCUMENT_TEXT SECTION BLOCK_QUOTE"),))
 TOP = _roles((("w", "WINDOW MENU POPUP_MENU DIALOG ALERT FILE_CHOOSER COLOR_CHOOSER FONT_CHOOSER TOOL_TIP"),))
 kept = {}                                        # number -> the control, from the last listing
+fronts = []                                      # the windows that listing was of
+PAGE = _roles((("d", "DOCUMENT_WEB DOCUMENT_FRAME DOCUMENT_TEXT DOCUMENT_EMAIL DOCUMENT_SPREADSHEET"),))
+READ = _roles((("t", "LABEL STATIC HEADING PARAGRAPH TEXT CAPTION SECTION BLOCK_QUOTE LINK LIST_ITEM TABLE_CELL "
+                     "DOCUMENT_TEXT TERMINAL STATUS_BAR ENTRY SPIN_BUTTON DESCRIPTION_VALUE DESCRIPTION_TERM"),))
 
 
 def _text(n, limit):
@@ -181,10 +185,11 @@ def listing(req):
     mine = [a for a, pid in apps if front and pid == front.get("pid")]
     if not mine and req.get("windows") is None:  # no window manager to ask: whichever program says it is in front
         mine = [a for a, _ in apps if any(act for _, act in _tops(a))]
-    out, seen, title = [], set(), ""
+    out, seen, title, wins = [], set(), "", []
     end = time.monotonic() + float(req.get("budget") or 2.5)
     for a in mine:
         for w, act in _tops(a, (front or {}).get("title", "")):
+            wins.append(w)
             if act:
                 title = title or (w.get_name() or "")
             _walk(w, _origin(w, xwins), out, seen, end)
@@ -194,12 +199,77 @@ def listing(req):
                          if o["name"] and o["kind"] not in ("field", "text")), "")
             if near:
                 it["hint"] = f'next to "{near}"'
+    fronts[:] = wins
     kept.clear()
     items = []
     for i, it in enumerate(out, 1):
         kept[i] = it.pop("n")
         items.append({"id": i, **it})
     return {"title": title or (front or {}).get("title", ""), "items": items, "cut": time.monotonic() > end or len(out) >= 400}
+
+
+def _pages(n, out, end, depth=0):
+    """The documents inside a window (a browser's page, an editor's text), wherever they sit."""
+    if depth > 25 or len(out) >= 4 or time.monotonic() > end:
+        return
+    try:
+        if n.get_role() in PAGE:
+            return out.append(n)
+        for i in range(min(n.get_child_count(), 60)):
+            c = n.get_child_at_index(i)
+            if c is not None:
+                _pages(c, out, end, depth + 1)
+    except Exception:
+        pass
+
+
+def _lines(n, out, end, depth=0, above=""):
+    """All the text below n, in reading order, whether it is on the screen or scrolled away."""
+    if depth > 60 or len(out) >= 4000 or time.monotonic() > end:
+        return
+    try:
+        role = n.get_role()
+        if role == getattr(R, "PASSWORD_TEXT", None):
+            return
+        raw = ""
+        if role in READ and n.get_text_iface() is not None:
+            count = Atspi.Text.get_character_count(n)
+            raw = Atspi.Text.get_text(n, 0, min(count, 4000)) or ""
+        text = " ".join(raw.replace("\ufffc", " ").split())
+        if not text and role in READ:
+            text = " ".join((n.get_name() or "").split())
+        if text and text not in above:             # a paragraph and the piece of text inside it say the same
+            out.append(text)
+        whole = text if "\ufffc" not in raw else ""  # holes in it are filled by its children: read those too
+        for i in range(min(n.get_child_count(), 2000)):
+            c = n.get_child_at_index(i)
+            if c is not None:
+                _lines(c, out, end, depth + 1, whole or above)
+    except Exception:
+        pass
+
+
+def reading(req):
+    """The text of the page or document in the window in front: all of it, or the places where words occur."""
+    end = time.monotonic() + 4.0
+    roots = []
+    for w in fronts:
+        _pages(w, roots, end)
+    lines = []
+    for r in roots or fronts:
+        _lines(r, lines, end)
+    lines = [l for i, l in enumerate(lines) if l and (i == 0 or l != lines[i - 1])]
+    find = " ".join(str(req.get("find") or "").lower().split())
+    total = sum(len(l) + 1 for l in lines)
+    if find:
+        hit = [i for i, l in enumerate(lines) if find in l.lower()]
+        if not hit:                                # not the phrase: any line with all of its words, then any of them
+            words = find.split()
+            hit = [i for i, l in enumerate(lines) if all(x in l.lower() for x in words)] or \
+                  [i for i, l in enumerate(lines) if any(len(x) > 3 and x in l.lower() for x in words)]
+        keep = sorted({j for i in hit[:12] for j in (i - 1, i, i + 1) if 0 <= j < len(lines)})
+        return {"ok": True, "text": "\n".join(lines[j] for j in keep)[:3500], "found": len(hit), "chars": total}
+    return {"ok": True, "text": "\n".join(lines)[:6000], "chars": total}
 
 
 def act(req):
@@ -261,7 +331,7 @@ def serve():
     for line in sys.stdin:
         try:
             req = json.loads(line)
-            ans = listing(req) if req.get("do") == "list" else act(req)
+            ans = listing(req) if req.get("do") == "list" else reading(req) if req.get("do") == "read" else act(req)
         except Exception as e:
             ans = {"ok": False, "error": f"{type(e).__name__}: {e}", "items": []}
         sys.stdout.write(json.dumps(ans) + "\n")

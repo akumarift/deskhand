@@ -333,6 +333,8 @@ class Hands:
             return c.front_title()
         if what == "keyboard":
             return c.keyboard()
+        if what == "read":
+            return c.read(text) if hasattr(c, "read") else None
         return None
 
     def do(self, name, args):

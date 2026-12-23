@@ -205,6 +205,35 @@ class Uia:
         return {"title": front["title"] if front else "", "items": [{"id": i, **it} for i, (_, it) in enumerate(out, 1)],
                 "others": [t["title"] for t in tops if not t["active"]], "elsewhere": elsewhere}
 
+    def _read(self, find):
+        """The text of the page or document in the window in front (as last looked at), or of the whole window."""
+        front = next((t for t in self.windows if t["active"]), None)
+        if front is None:
+            return None
+        texts = []
+        for c in (self._pages or [front["c"]]):
+            try:
+                p = c.GetTextPattern()
+                texts.append(p.DocumentRange.GetText(200000) if p else "")
+            except Exception:
+                pass
+        lines = [" ".join(l.split()) for t in texts for l in t.replace("\ufffc", " ").splitlines()]
+        lines = [l for i, l in enumerate(lines) if l and (i == 0 or l != lines[i - 1])]
+        find, total = " ".join(str(find or "").lower().split()), sum(len(l) + 1 for l in lines)
+        if find:
+            hit = [i for i, l in enumerate(lines) if find in l.lower()]
+            if not hit:
+                words = find.split()
+                hit = [i for i, l in enumerate(lines) if all(x in l.lower() for x in words)] or \
+                      [i for i, l in enumerate(lines) if any(len(x) > 3 and x in l.lower() for x in words)]
+            keep = sorted({j for i in hit[:12] for j in (i - 1, i, i + 1) if 0 <= j < len(lines)})
+            return {"ok": True, "text": "\n".join(lines[j] for j in keep)[:3500], "found": len(hit), "chars": total}
+        return {"ok": True, "text": "\n".join(lines)[:6000], "chars": total}
+
+    def read(self, find=""):
+        r = self._run(lambda: self._read(find))
+        return r if isinstance(r, dict) and r.get("ok") else None
+
     def look(self):
         r = self._run(self._look)
         return r if isinstance(r, dict) and "items" in r else None

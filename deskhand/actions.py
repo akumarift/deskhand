@@ -30,6 +30,8 @@ LISTED = {
              "put text into the listed field with this number, replacing what is in it"),
     "window": ({"title": {"type": "string"}}, "bring another open window to the front, by its title"),
     "look": ({}, "get a screenshot with your next turn, when the list of controls is not enough"),
+    "read": ({"find": {"type": "string"}}, 'get the text of the page or document in the window in front, all of it, also what '
+             'is scrolled out of sight; find: the words to look for, or "all" for the text from its beginning'),
 }
 MANY = 6                                                      # actions in one answer
 
@@ -74,6 +76,8 @@ class Action:
             return f"Switch to the window {a['title']}"
         if n == "look":
             return "Look at the screen"
+        if n == "read":
+            return f"Read the page for “{a['find']}”" if a.get("find", "all") != "all" else "Read the page"
         verb = {"click": "Click", "double_click": "Double-click", "right_click": "Right-click",
                 "move": "Move the mouse here", "drag": "Drag"}[n]
         what = a.get("target", "")

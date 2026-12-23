@@ -26,6 +26,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.2, first cut | 58 of 60 (97%) | 18 of 20 | 14.4 | 5.0 | 3.2 | 80 |
 | 0.10.2 as released | 60 of 60 (100%) | 20 of 20 | 13.3 | 4.6 | 3.3 | 80 |
 | 0.10.3 (one edit-replace run failed; fixed afterwards by naming unnamed fields, 6 of 6) | 59 of 60 (98%) | 19 of 20 | 13.2 | 4.9 | 3.3 | 80 |
+| 0.10.4 (edit-replace failed twice in this run; cause found and fixed before release: a clicked field now gets the keyboard, 6 of 6) | 58 of 60 (97%) | 19 of 20 | 11.0 | 4.8 | 2.8 | 81 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed

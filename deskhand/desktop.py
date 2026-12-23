@@ -142,18 +142,47 @@ class Desktop:
     def _sym(ch) -> int:
         return ord(ch) if 0x20 <= ord(ch) < 0x100 else 0x01000000 | ord(ch)
 
-    def _find(self, ch):
-        """(keycode, needs shift) in the current layout, or None."""
-        spots = sorted((i, c) for c, i in self._disp.keysym_to_keycodes(self._sym(ch)) if i < 2)
-        return (spots[0][1], spots[0][0] == 1) if spots else None
+    def _find(self, ch, group=0):
+        """(keycode, needs shift) in the layout that is switched on (the first or the second), or None."""
+        spots = sorted((i, c) for c, i in self._disp.keysym_to_keycodes(self._sym(ch)) if i // 2 == group)
+        return (spots[0][1], spots[0][0] % 2 == 1) if spots else None
+
+    def _group(self):
+        """Which of the keyboard's layouts is switched on: 0 or 1, or None if that cannot be told (then
+        characters are put on spare keys, which works everywhere but makes programs re-read the keyboard)."""
+        try:
+            import ctypes
+            import ctypes.util
+
+            class State(ctypes.Structure):
+                _fields_ = [("group", ctypes.c_ubyte), ("locked_group", ctypes.c_ubyte), ("base_group", ctypes.c_ushort),
+                            ("latched_group", ctypes.c_ushort), ("mods", ctypes.c_ubyte), ("base_mods", ctypes.c_ubyte),
+                            ("latched_mods", ctypes.c_ubyte), ("locked_mods", ctypes.c_ubyte), ("compat_state", ctypes.c_ubyte),
+                            ("grab_mods", ctypes.c_ubyte), ("compat_grab_mods", ctypes.c_ubyte), ("lookup_mods", ctypes.c_ubyte),
+                            ("compat_lookup_mods", ctypes.c_ubyte), ("ptr_buttons", ctypes.c_ushort)]
+            x = ctypes.CDLL(ctypes.util.find_library("X11"))
+            x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = ctypes.c_void_p, [ctypes.c_char_p]
+            x.XkbGetState.argtypes, x.XCloseDisplay.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(State)], [ctypes.c_void_p]
+            dp = x.XOpenDisplay(None)
+            if not dp:
+                return None
+            try:
+                st = State()
+                if x.XkbGetState(dp, 0x100, ctypes.byref(st)) != 0:
+                    return None
+                return st.group if st.group in (0, 1) else None
+            finally:
+                x.XCloseDisplay(dp)
+        except Exception:
+            return None
 
     def press(self, combo):
-        codes = []
+        codes, group = [], self._group() or 0
         for k in parse_keys(combo):
             if k in NAMED:
                 spot = (self._named(k), False)
             else:
-                spot = self._find(k)
+                spot = self._find(k, group) or self._find(k)
             if not spot or not spot[0]:
                 raise DesktopError(f"This keyboard layout has no key for {k}")
             codes += [self._named("shift"), spot[0]] if spot[1] else [spot[0]]
@@ -176,7 +205,12 @@ class Desktop:
     def type(self, text, interrupted=lambda: False):
         d, text = self._disp, text.replace("\r\n", "\n")
         fixed = {"\n": (self._named("enter"), False), "\t": (self._named("tab"), False)}
-        plain, shift = self._one_layout(), self._named("shift")
+        # With two layouts set up (gb,us) every character used to go onto a spare key. Each such change makes every
+        # program re-read the keyboard, and GTK 4 programs then took three to five seconds to show what was typed.
+        group = self._group()
+        locked = self._disp.screen().root.query_pointer().mask & self._x.LockMask       # Caps Lock
+        plain, shift = (group is not None and not locked) or self._one_layout(), self._named("shift")
+        group = group or 0
         lo, hi = d.display.info.min_keycode, d.display.info.max_keycode
         spare = [lo + i for i, syms in enumerate(d.get_keyboard_mapping(lo, hi - lo + 1)) if not any(syms)][-24:]
         borrowed = {}
@@ -185,7 +219,7 @@ class Desktop:
             """Put the next unknown characters on unused keys, so every alphabet and layout works."""
             chars = []
             for ch in rest:
-                if ch in fixed or (plain and self._find(ch)) or ch in chars or not ch.isprintable():
+                if ch in fixed or (plain and self._find(ch, group)) or ch in chars or not ch.isprintable():
                     continue
                 if len(chars) == len(spare):
                     break
@@ -201,7 +235,7 @@ class Desktop:
             for i, ch in enumerate(text):
                 if interrupted():
                     return
-                spot = fixed.get(ch) or borrowed.get(ch) or (plain and self._find(ch))
+                spot = fixed.get(ch) or borrowed.get(ch) or (plain and self._find(ch, group))
                 if not spot and ch.isprintable() and spare:
                     if borrowed:
                         time.sleep(0.15)

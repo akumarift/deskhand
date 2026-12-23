@@ -1111,3 +1111,26 @@ def test_typing_waits_until_the_text_has_arrived():
     m = Model(many({"action": "type", "text": "Apollo"}, {"action": "click", "id": 1}), many({"action": "done", "text": "ok"}))
     a, o, s = run(m, screen=Kb(c), settle=0.5)
     assert c.looks >= 3 and [d[0] for d in s.did if d[0] != "move"][:2] == ["type", "click"]     # the click came after the text
+
+
+def test_reading_a_page_needs_no_scrolling_and_no_yes():
+    class Page(Listed):
+        def read(self, find=""): self.did.append(("read", find)); return {"ok": True, "text": "Paragraph 97. The code is KT-7731-B.", "chars": 9000, "found": 1}
+    c = Page(controls4().items)
+    m = Model(many({"action": "read", "find": "code"}, {"action": "click", "id": 1}), many({"action": "done", "text": "KT-7731-B"}))
+    o = Owner()
+    a, o, s = run(m, o, mode=ASK_ALL, screen=ListedScreen(c))
+    assert c.did == [("read", "code")] and s.did == [] and "KT-7731-B" in m.prompts[1]        # read, then it looks before acting on
+    assert not any(st[0] == "waiting" and "Read" in st[1] for st in o.states)                 # reading changes nothing: no question
+    m = Model(many({"action": "read", "find": "all"}), many({"action": "done", "text": "x"}))
+    a, o, s = run(m, screen=ListedScreen(controls4()))                                         # a desktop that cannot: said so
+    assert "cannot be read that way" in m.prompts[1]
+
+
+def test_a_second_try_at_trading_ends_the_job():
+    items = [{"id": 1, "kind": "button", "name": "Buy", "value": "", "flags": [], "box": [100, 100, 40, 20]},
+             {"id": 2, "kind": "button", "name": "Sell", "value": "", "flags": [], "box": [200, 100, 40, 20]}]
+    m = Model(many({"action": "click", "target": "Buy", "id": 1}), many({"action": "click", "target": "Sell", "id": 2}),
+              many({"action": "done", "text": "never reached"}))
+    a, o, s = run(m, screen=ListedScreen(Listed(items, "Kraken Pro")))
+    assert s.did == [] and o.states[-1][0] == "failed" and "yours to do" in o.states[-1][1] and len(m.prompts) == 2

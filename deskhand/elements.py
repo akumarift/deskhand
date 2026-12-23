@@ -205,6 +205,11 @@ class Controls:
         except Exception:
             return None
 
+    def read(self, find=""):
+        """The text of the page or document in front, as listed last: {"text", "chars", "found"}, or None."""
+        r = self._ask({"do": "read", "find": find}, limit=8.0)
+        return r if r and r.get("ok") else None
+
     def do(self, number, how, text=""):
         r = self._ask({"do": "act", "id": number, "how": how, "text": text})
         return r or {"ok": False, "error": "The accessibility service did not answer."}

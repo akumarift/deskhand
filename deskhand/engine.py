@@ -207,6 +207,10 @@ class _RemoteControls:
     def front(self, title):
         return bool(self._ask("front", title=title))
 
+    def read(self, find=""):
+        r = self._ask("read", text=find)
+        return r if isinstance(r, dict) and r.get("ok") else None
+
     def refocus(self):
         self._ask("refocus")
 

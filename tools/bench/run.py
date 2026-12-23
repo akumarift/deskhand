@@ -32,9 +32,11 @@ os.makedirs(os.path.dirname(OUT), exist_ok=True)
 
 
 class H(Hooks):
-    def __init__(self): self.log = []
-    def step(self, s):
-        if s.status in ("ok", "failed"): self.log.append(f"{s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else ""))
+    def __init__(self): self.log, self.t0 = [], time.time()
+    def step(self, s):                                     # with the seconds since the job began: where the time goes
+        if s.status in ("ok", "failed"): self.log.append(f"{time.time() - self.t0:5.1f} {s.status}: {s.action.label()[:60]}" + (f" -> {s.result[:80]}" if s.result else ""))
+    def state(self, name, detail=""):
+        if name in ("thinking", "looking"): self.log.append(f"{time.time() - self.t0:5.1f} ({name})")
 
 
 from common import Counting, Watched

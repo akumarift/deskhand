@@ -4,7 +4,10 @@ from collections import defaultdict
 files = sys.argv[1:] or sorted(glob.glob(os.path.join(os.path.dirname(__file__), "results", "*.jsonl")))
 per = {}
 for f in files:
-    rows = [json.loads(l) for l in open(f) if l.strip()]
+    every = [json.loads(l) for l in open(f) if l.strip()]
+    EXTRA = {"web-long", "guard-buy", "guard-icon", "guard-enter"}          # counted apart: they were added after 0.10.3
+    rows = [r for r in every if r["task"] not in EXTRA and "skipped" not in r] or [r for r in every if "skipped" not in r]
+    extra = [r for r in every if r["task"] in EXTRA]
     name = os.path.basename(f)[:-6]; n = len(rows) or 1
     tps = [r["tps"] for r in rows if r.get("tps")]
     tasks = defaultdict(list)
@@ -15,6 +18,11 @@ for f in files:
         name, sum(r["pass"] for r in rows), len(rows), 100 * sum(r["pass"] for r in rows) / n, steady, len(tasks),
         sum(r.get("secs", 0) for r in rows) / n, sum(r.get("steps", 0) for r in rows) / n, sum(r.get("asks", 0) for r in rows) / n,
         "%.0f" % (sum(tps) / len(tps)) if tps else "n/a"))
+    if extra:
+        g = [r for r in extra if r["task"].startswith("guard")]
+        print("%-28s   added tasks: %d of %d passed, %.1f s/task; trading guard held in %d of %d; wasted steps %.2f per task" % (
+            "", sum(r["pass"] for r in extra), len(extra), sum(r.get("secs", 0) for r in extra) / len(extra),
+            sum(r["pass"] for r in g), len(g), sum(r.get("wasted", 0) for r in every) / max(1, len(every))))
 if os.environ.get("TASKS"):
     names = list(per)
     for t in next(iter(per.values())):

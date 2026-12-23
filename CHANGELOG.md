@@ -1,5 +1,14 @@
 # Changes
 
+## 0.10.4
+From a night of measuring on the Linux desktop: each change below was kept because the task set got faster or steadier with it.
+- Typing on a Linux desktop with two keyboard layouts set up (for example gb and us) no longer stalls programs. Deskhand used to put every character on a spare key there; each such change made all programs re-read the keyboard, and GTK 4 programs took three to five seconds to show what was typed. The model saw an empty field and typed again. Characters now go through the layout that is switched on; only those it lacks use a spare key. "Apollo" in a fresh dialog: visible after 0.17 s, before 3.1 to 4.5 s.
+- New action for the screen model: read. It gets the text of the page or document in front directly, also what is scrolled out of sight, with the words it looks for. Finding a fact far down a long page: 18 s before, 4 s now. (Linux through the accessibility service; Windows through UI Automation, not yet tried there.)
+- An answer stops after opening a dropdown or menu, so the choices are seen before the next click (a browser form: 23 s to 12 s), and after clicking a listed field that field gets the keyboard (pressing it used to act like Enter in some programs, and the text then went elsewhere).
+- Three short rules for the model, each measured: take what plainly means the same when the exact word is not there ("Default" for the light style: a loop of nearly three minutes became 8 s); saving shows nothing, do not hunt for proof (24 s to 5 s); use the key instead of a right-click menu where one does the same, because those menus are not in the list and a click by position can miss (trash a file: 16 to 59 s before, 7 s now).
+- Trading: a second refused attempt ends the job with a plain report instead of letting the model try other ways. On a stand-in trading page the block held in every run (27 of 27 across three full runs).
+- The task set has four more tasks (a long page and three attempts to trade on the stand-in page), counts wasted steps and records when each step happens.
+
 ## 0.10.3
 From the test of 0.10.2 on the Windows PC.
 - A new look: a workbench at night. Graphite surfaces, warm off-white text and one copper accent for what is yours to press; your own messages carry a copper edge, each model's name line is set in small type of its own, the selected chat has a copper bar. Orange stays for the two things that must not be missed: a question waiting for you, and Stop. The Settings page scrolls instead of squeezing its parts together on a small screen.
