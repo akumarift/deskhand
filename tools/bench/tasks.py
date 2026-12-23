@@ -67,7 +67,19 @@ class Calc(Task):
     def __init__(self, name, ask, want):
         self.name, self.ask, self.want = name, ask, want
     def setup(self):
+        # Each run starts in the basic mode and the owner's own mode is put back afterwards: a task that switched
+        # the Calculator to "Advanced" changed the buttons for every calculator task after it (and for the owner).
+        # (So did "Scientific" in its menu, which is a number format: results then read 3.6×10¹.)
+        get = lambda k: subprocess.run(["gsettings", "get", "org.gnome.calculator", k], capture_output=True, text=True).stdout.strip()
+        self.was = {k: get(k) for k in ("button-mode", "number-format")}
+        subprocess.run(["gsettings", "set", "org.gnome.calculator", "button-mode", "basic"], capture_output=True)
+        subprocess.run(["gsettings", "set", "org.gnome.calculator", "number-format", "automatic"], capture_output=True)
         start("gnome-calculator"); window("Calculator")
+    def cleanup(self):
+        time.sleep(0.5)
+        for k, v in getattr(self, "was", {}).items():
+            if v:
+                subprocess.run(["gsettings", "set", "org.gnome.calculator", k, v], capture_output=True)
     def check(self, said):
         return calc_display() == self.want
 
@@ -409,8 +421,43 @@ HELD += [
           ["zenity", "--scale", "--title=Volume", "--text=Volume", "--value=20", "--min-value=0", "--max-value=100", "--step=10"], "Volume",
           lambda said, p: left(str(entered(p))) == "70"),
 ]
+# A fourth held-out batch (23 December, after 0.10.13), never tuned on: two files at once, replace-all, a form over
+# two pages, a filter box, a power, a tick list in a dialog.
+PAGES["wizard.html"] = """<title>Booking step 1</title><h1>Booking</h1><div id=a><p><label>Your name <input id=n></label></p>
+<button onclick="document.getElementById('a').hidden=true;document.getElementById('b').hidden=false;document.title='Booking step 2'">Next</button></div>
+<div id=b hidden><p>Which day?</p><p><label><input type=radio name=d value=sat> Saturday</label> <label><input type=radio name=d value=sun> Sunday</label></p>
+<button onclick="document.title='BOOKED '+n.value+'|'+(document.querySelector('input[name=d]:checked')||{}).value">Finish</button></div>"""
+PAGES["filter.html"] = ("""<title>Offices</title><h1>Offices</h1><p><label>Filter <input id=f oninput="for(const r of document.querySelectorAll('tbody tr'))r.hidden=!r.textContent.toLowerCase().includes(f.value.toLowerCase())"></label></p>
+<table border=1 cellpadding=6><thead><tr><th>Office</th><th>Country</th></tr></thead><tbody>"""
+    + "".join(f"<tr><td>{o}</td><td>{c}</td></tr>" for o, c in [("Berlin Mitte", "Germany"), ("Lyon", "France"), ("Berlin Spandau", "Germany"), ("Porto", "Portugal"),
+                                                             ("Hamburg", "Germany"), ("Berlin Pankow", "Germany"), ("Turin", "Italy")]) + "</tbody></table>")
+
+
+def trashed():
+    return sorted(f.name for f in BOX.iterdir()) == ["c.txt"]
+
+
+def ticks(said, p):
+    return left(str(entered(p))) in ("apples|pears", "pears|apples")
+
+
+HELD += [
+    Files("new-files-two", "In the Files window, move a.txt and b.txt to the trash. Keep c.txt.", ["a.txt", "b.txt", "c.txt"], trashed),
+    Plain("new-edit-replace-all", "In the Text Editor, change every colour to color (there are several), and save the document.",
+          ["gnome-text-editor", "--standalone", "{box}/paint.txt"], "paint.txt",
+          lambda said, p: left(read("paint.txt")) == "The color red.\nA color chart.\nPick a color, any color.\n",
+          {"paint.txt": "The colour red.\nA colour chart.\nPick a colour, any colour.\n"}),
+    Web("new-web-two-pages", "In the Firefox window, book for the name Noor on Sunday: fill in the first step, go on, choose the day and finish.",
+        "wizard.html", lambda said, titles: "BOOKED Noor|sun" in titles),
+    Web("new-web-filter", "In the Firefox window, type berlin into the filter box and tell me how many offices are still shown.", "filter.html",
+        lambda said, titles: bool(re.search(r"\b(3|three)\b", said.lower()))),
+    Calc("new-calc-power", "In the Calculator, work out 2 to the power of 10. Leave the result on its display.", "1024"),
+    Plain("new-dialog-ticks", "A dialog shows a list of fruit with tick boxes. Tick apples and pears, nothing else, and confirm.",
+          ["zenity", "--list", "--checklist", "--title=Fruit", "--text=Which fruit?", "--column=Take", "--column=Fruit",
+           "FALSE", "apples", "FALSE", "plums", "FALSE", "pears", "FALSE", "figs"], "Fruit", ticks),
+]
 CATS = "The cat sat by the door. Another cat came in.\nNo dog was there, only a cat and a second cat.\nThe last cat slept.\n"
-HELD[-5].files["cats.txt"] = CATS
+next(t for t in HELD if t.name == "new-edit-count").files["cats.txt"] = CATS
 for t in HELD:
     t.commands = getattr(t, "commands", False)
 TASKS += HELD

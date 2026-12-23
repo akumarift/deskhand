@@ -1,5 +1,12 @@
 # Changes
 
+## 0.10.14
+- After putting a whole new text into a field, the model is told what the field held before and that nothing is saved yet. Without that it looked at the result a turn later, no longer knew the old text, and set about "restoring" what it had just done (a held-out task, "delete this line": failed every time in the sessions where the model took that route; now 3 steps and 10 seconds).
+- README: what Deskhand does, and where it stands.
+- Measured: main set 24 of 24 at 9.7 s; all 28 held-out tasks once, 27 of 28 at 12.2 s. The one failure is a known weak spot: asked for a power in the Calculator, the model wanders through its menus (and can switch the number format on the way; the test set now puts that back).
+- Tried and not kept: listing the unnamed entries of an open menu. It helped that one task and made the model take worse routes elsewhere (held-out tasks 48 of 56).
+- An honest note on the held-out figures: the same code scored 66 of 66 in one session and 44 of 56 in the next. Eight of those failures came from a Calculator setting a test had changed; four were real, and are what this version fixes.
+
 ## 0.10.13
 Found by a third batch of six held-out screen tasks.
 - A slider is set to its number. `fill` on a listed slider sets its value through the list; a click made it jump to where the click landed and arrow keys moved it by unknown steps (a dialog's volume slider: 25 steps of overshooting, three times out of three; now 3 steps). A click on a slider answers with that hint.

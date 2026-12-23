@@ -5,6 +5,44 @@ Chat with your own local models and let them work on the computer they run on: r
 - **Linux** runs on the machine with the models. It holds the chats and does the work.
 - **Windows** is the window: it connects to those machines over SSH. Linux can do this too.
 
+## What it does
+
+**Chat and code**
+- Chat with models that run on your own machine: Ollama, LM Studio, llama.cpp, or any server that speaks the same protocol. Nothing leaves your network unless you pick a model that runs elsewhere.
+- The model reads, searches and edits files in a working folder you choose (there is a folder browser), and shows every change as a diff. An existing file has to be read before it can be overwritten.
+- It runs terminal commands, with a time limit, a Stop that works, and your protected places kept out.
+- Several chats can work at the same time, and a "round table" lets two or more models discuss one question.
+- Attach a picture to a message for models that can see.
+- Notes: the model can remember things about you, the machine and your projects between chats. You see every note before it is kept and can edit them all.
+
+**Using the screen**
+- The model can work the mouse and keyboard of the machine it runs on, or of the Windows PC you are sitting at ("On: this PC").
+- It works from a numbered list of the window's real buttons, fields and menus (accessibility on Linux, UI Automation on Windows) and takes a screenshot only when the list is not enough. That is both faster and more exact than clicking by picture alone.
+- It can read a page's text directly, including what is scrolled out of view, fill fields and set sliders through the list, and switch between windows.
+- You can watch the screen live in the window, or shrink Deskhand to a small panel with a Stop button. While a model works on the screen you are looking at, a panel shows each step before it happens.
+
+**Staying in charge**
+- Three settings for when to ask you: before every change, before commands only, or never. While a model is working the setting can be made stricter but not looser.
+- Stop from the window, the panel, the tray icon or Ctrl+Shift+F12.
+- Protected files and folders that no tool or command may touch; the usual places for keys and saved sign-ins are on the list from the start.
+- Text that was already in a note or document is yours: replacing or deleting it asks first, in every setting.
+- Keys go only to the window the model was shown, never typed blind.
+- Trading is read-only: in a broker's, exchange's or wallet's window the model may look and read but not press order or money controls, and commands that place orders or send money are refused. See "Staying in control" for what this can and cannot catch.
+
+**Sharing and upkeep**
+- Guests: invite someone to chat with models you choose. They get no files, no commands, no screen and none of your chats.
+- Updates are offered in the window and installed only if signed with the project's release key.
+- No central server, no account, no telemetry.
+
+## Status
+
+Version 0.10 is a working tool for one person and their own machines, not a finished product. Development is paused for now.
+
+- The Linux side is measured on every release with the task sets in [tools/bench](tools/bench/README.md): 24 screen tasks, 28 further screen tasks that were never used for tuning, and 15 coding jobs, all with a local 35-billion-parameter model. Typical figures on the last releases: the 24 screen tasks pass every time at about 9 seconds each, the coding jobs pass at about 6 seconds each. The held-out tasks pass most of the time, not always: the same code scored 66 of 66 in one session and 44 of 56 in another (eight of those failures came from a changed Calculator setting, four were real).
+- The Windows side (the window, and working on the PC's own screen) has been tried by hand only, and less often than it was changed. Expect rough edges there.
+- The safety rules are word and window checks. They stop mistakes and the cheap ways round; they are not a sandbox. A model runs with your user's rights. Keep "Ask before every change" for anything you care about, and keep backups.
+- Tested on Ubuntu 24.04 (X11) and Windows 11. Wayland needs an extra step and is less tested.
+
 ## Install
 
 **Linux, on the machine with the models**

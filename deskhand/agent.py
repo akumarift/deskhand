@@ -807,8 +807,16 @@ class Agent(Control):
                 return False
         self.hooks.point([])
         step.status = "ok"
+        held = ""
+        if a.name == "fill" and self.view:           # what the field holds now, to say afterwards what was replaced
+            held = next((str(i.get("value") or "") for i in self.view["items"] if i["id"] == a.args.get("id") and "hidden" not in i["flags"]), "")
         try:
             step.result = self._act(a)
+            if a.name == "fill" and held.strip() and not step.result:
+                # Found by a held-out task: having replaced a whole text in one go, the model looked at the result
+                # a turn later, no longer knew the old text, and set about "restoring" what it had just done.
+                step.result = (f'Done: the field held "{held[:300]}" and now holds your text instead. '
+                               "Nothing is saved yet if this is a document.")
             if not step.result and a.name in ("click", "double_click", "drag") and a.args.get("kind") == "slider" and self.controls:
                 step.result = "A slider jumps to where it is clicked. To set an exact value, use fill with its number."
         except (DesktopError, OSError) as e:
