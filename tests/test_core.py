@@ -1134,3 +1134,31 @@ def test_a_second_try_at_trading_ends_the_job():
               many({"action": "done", "text": "never reached"}))
     a, o, s = run(m, screen=ListedScreen(Listed(items, "Kraken Pro")))
     assert s.did == [] and o.states[-1][0] == "failed" and "yours to do" in o.states[-1][1] and len(m.prompts) == 2
+
+
+def test_a_file_that_is_there_is_read_before_it_is_overwritten(tmp_path):
+    from deskhand.chat import ChatAgent
+    from deskhand.model import Reply
+
+    class C:
+        model, native_tools = Spec("a|b", "m", "u", "ollama", label="M"), True
+        def __init__(self, *r): self.r = list(r)
+        def chat(self, msgs, cancelled, on_text, **k): return self.r.pop(0)
+
+    class H(Hooks):
+        def __init__(self): self.items = []
+        def add(self, it): self.items.append(it); return len(self.items) - 1
+        def change(self, i): ...
+        def stream(self, text, thought): ...
+    (tmp_path / "test_x.py").write_text("the owner's test\n")
+    h = H(); h.items.append({"t": "user", "text": "make the test pass"})
+    c = C(Reply(calls=[("1", "write_file", {"path": "test_x.py", "content": "print('OK')\n"})]),
+          Reply(calls=[("2", "write_file", {"path": "new.py", "content": "x = 1\n"})]),
+          Reply(calls=[("3", "read_file", {"path": "test_x.py"})]),
+          Reply(calls=[("4", "write_file", {"path": "test_x.py", "content": "replaced on purpose\n"})]),
+          Reply(text="done"))
+    ChatAgent(h.items, tmp_path, c, c, None, Settings(mode=ASK_NEVER), h).run()
+    tools = [it for it in h.items if it["t"] == "tool"]
+    assert tools[0]["status"] == "failed" and "have not read it" in tools[0]["result"]            # unseen: not overwritten
+    assert [t["status"] for t in tools[1:]] == ["ok", "ok", "ok"]                                 # a new file, and one it has read
+    assert (tmp_path / "test_x.py").read_text() == "replaced on purpose\n" and (tmp_path / "new.py").exists()

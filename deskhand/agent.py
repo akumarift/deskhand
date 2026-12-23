@@ -325,6 +325,8 @@ class Agent(Control):
         v = self.view
         if v is None or self.cfg.pictures != "auto" or self._picture:
             return True
+        if self._commanded and not self._new_window:
+            return False                         # after a command the answer is its output, not the screen
         return sum(1 for it in v["items"] if it["kind"] != "text") < 4      # a thin list: the picture has to carry it
 
     def _resolve(self, a):
@@ -393,7 +395,7 @@ class Agent(Control):
                 self.controls.close()
 
     def _work(self):
-        before, self._bad, self._dodged, self._commanded = None, 0, 0, False
+        before, self._bad, self._dodged, self._commanded, self._new_window = None, 0, 0, False, False
         self._sleep(0.8)                        # let our own window disappear
         while len(self.steps) < self.cfg.max_steps:
             turn = None
@@ -548,7 +550,8 @@ class Agent(Control):
         if action.name not in ("look", "wait", "done", "read"):
             turn.pre = self._grey(self.desktop.capture()) if i else turn.screen
             # what should show at once gets longer to show it; a shortcut that shows nothing (save, copy) is not waited for
-            turn.begin = 2.0 if action.name in ("type", "fill", "click", "double_click", "window", "run_command") else 0.8
+            turn.begin = (2.0 if action.name in ("type", "fill", "click", "double_click", "window") else
+                          0.0 if action.name == "run_command" else 0.8)     # a command's result is its text; a window it opens is waited for apart
         turn.command = turn.command or action.name == "run_command"
         self._shifted = False
         done = self._perform(step, first=i == 0)
@@ -654,8 +657,9 @@ class Agent(Control):
         start = time.monotonic() + begin
         end = start + min(self.cfg.settle, most or self.cfg.settle)
         begun, last = since is None, None
+        step = 0.1 if most else 0.2                  # between the actions of one answer: a quicker look is enough
         while time.monotonic() < end:
-            self._sleep(min(0.2, max(0.0, end - time.monotonic())))
+            self._sleep(min(step, max(0.0, end - time.monotonic())))
             now = self._grey(self.desktop.capture())
             if not begun:
                 if differs(since, now):
@@ -792,6 +796,7 @@ class Agent(Control):
             if new or time.monotonic() >= end:
                 break
             self._sleep(0.3)
+        self._new_window = bool(new)
         if not new:
             return ""
         if now and now[0] != new[0]:

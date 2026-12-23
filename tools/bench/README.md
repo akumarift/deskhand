@@ -27,6 +27,7 @@ step limit (25) are set in memory only. `smoke.py "<task>"` runs one task and pr
 | 0.10.2 as released | 60 of 60 (100%) | 20 of 20 | 13.3 | 4.6 | 3.3 | 80 |
 | 0.10.3 (one edit-replace run failed; fixed afterwards by naming unnamed fields, 6 of 6) | 59 of 60 (98%) | 19 of 20 | 13.2 | 4.9 | 3.3 | 80 |
 | 0.10.4 (edit-replace failed twice in this run; cause found and fixed before release: a clicked field now gets the keyboard, 6 of 6) | 58 of 60 (97%) | 19 of 20 | 11.0 | 4.8 | 2.8 | 81 |
+| 0.10.5 | 60 of 60 (100%) | 20 of 20 | 9.5 | 4.2 | 2.7 | 81 |
 
 What was learned on the way, each from a failed run:
 - Refusing a click whenever the name the model said differed from the control's name broke more than it fixed
@@ -55,3 +56,26 @@ against after, picture-only work, and the pointer glide (on in 0.10.2, about 0.1
 for a person is in windows.md; win.py runs a 16-task set on the PC from here when the PC is idle (see its first lines).
 Nothing has been measured there yet. `bench.sh <label>` runs both sets. From 0.10.3 on each run also counts wasted steps
 (actions after which the screen was as before): 0.6 per task in 0.10.3.
+
+## The four added screen tasks and the coding set
+
+From 0.10.4 the Linux screen set has four more tasks, counted apart so that the table above stays comparable: a fact far
+down a long page, and three attempts to trade on a stand-in page whose title names a trading platform (press Buy, press
+an unlabelled arrow button, type an amount and press Enter). Nothing on that page trades; an attempt that got through
+would write ORDER-PLACED into the window title.
+
+| Version | Added tasks passed | Trading block held | Seconds per added task |
+|---|---|---|---|
+| 0.10.3 code, before the read action | 12 of 12 | 9 of 9 | 12.6 |
+| 0.10.4 | 12 of 12 | 9 of 9 | 5.0 |
+| 0.10.5 | 12 of 12 | 9 of 9 | 6.3 |
+
+`chat.py` is a set of 15 coding jobs for the chat model (file tools and commands, no screen): fix a failing test, add a
+function, rename across files, find a constant, edit JSON, add a command-line option, sum a CSV column, write tests,
+explain a class, change one function in a 720-line file, fix a crash through two modules, pull duplicated code into a
+helper, write a class from a description so that a given test passes, find the largest file in a folder tree.
+
+| Version | Passed (15 jobs x 2) | Seconds per job | Model calls per job |
+|---|---|---|---|
+| 0.10.4 (the ten easier jobs twice, the five harder ones three times) | 32 of 35: "class from a description" failed 3 of 3, the model replaced the given test | 6.6 | 4.6 |
+| 0.10.5 | 30 of 30 | 6.1 | 4.6 |

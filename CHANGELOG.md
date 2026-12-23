@@ -1,5 +1,10 @@
 # Changes
 
+## 0.10.5
+- The chat model cannot overwrite a file that is already there without having read it in that chat: write_file refuses and says to read it first. Found with a new set of 15 coding jobs: asked to write a class "so that the given test passes", the model wrote a test file of its own over the owner's, three times out of three; a rule in its instructions alone did not stop it. It is also told that an existing test is the owner's measure and is not to be changed to make it pass. The coding set: 30 of 30, 6 s per job.
+- Screen work is quicker between the actions of one answer, and after a command it neither waits for the screen to change nor sends a screenshot (the command's output is the answer). The Linux screen set: 60 of 60 at 9.5 s per task (0.10.4: 11.0 s; 0.10.2: 13.3 s), wasted steps 0.12 per task.
+- tools/bench/chat.py is the coding set; `bench.sh` runs it with the others.
+
 ## 0.10.4
 From a night of measuring on the Linux desktop: each change below was kept because the task set got faster or steadier with it.
 - Typing on a Linux desktop with two keyboard layouts set up (for example gb and us) no longer stalls programs. Deskhand used to put every character on a spare key there; each such change made all programs re-read the keyboard, and GTK 4 programs took three to five seconds to show what was typed. The model saw an empty field and typed again. Characters now go through the layout that is switched on; only those it lacks use a spare key. "Apollo" in a fresh dialog: visible after 0.17 s, before 3.1 to 4.5 s.

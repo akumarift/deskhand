@@ -89,7 +89,7 @@ for rep in range(repeats):
             except Exception as e: ok, said = False, f"{type(e).__name__}: {e}"
             limit.cancel()
             row.update(secs=round(time.time() - t0, 1), steps=len(a.steps), asks=c.asks, said=(said or "")[:200],
-                       tps=c.tps(), wasted=w.finish())
+                       tps=c.tps(), wasted=w.finish(), tokens=c.tokens)
             time.sleep(0.8)
             row["pass"] = bool(t.check(said or ""))
         except Exception as e:

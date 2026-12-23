@@ -8,4 +8,5 @@ export DISPLAY=${DISPLAY:-:1} DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRES
 cd "$here" || exit 1
 [ "${LINUX:-1}" = 1 ] && "$py" run.py "$root" "$1" "${2:-3}"
 [ "${WINDOWS:-1}" = 1 ] && "$py" win.py "$root" "$1-win"
+[ "${CODING:-1}" = 1 ] && "$py" chat.py "$root" "chat-$1" 2
 "$py" table.py | grep -F "$1"
