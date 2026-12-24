@@ -32,6 +32,7 @@ BASE = "docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f69
 SECCOMP = "/usr/share/containers/seccomp.json"
 HOME = "/home/me"
 PORTS = {80, 443}
+PERIOD = 10000                                   # microseconds in which a container's processor share is dealt out
 AT_ONCE = 3                                  # people's commands running at the same moment; the next one waits
 IDLE = 900                                   # a container nobody has used for this long is stopped
 DEFAULTS = {"memory": 2, "cpus": 2, "disk": 5}             # GB, processors, GB
@@ -429,7 +430,7 @@ class Box:
 
     # -- life
     def _state(self) -> str:
-        r = podman("container", "inspect", "-f", "{{.State.Status}}|{{.ImageName}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}"
+        r = podman("container", "inspect", "-f", "{{.State.Status}}|{{.ImageName}}|{{.HostConfig.Memory}}|{{.HostConfig.CpuQuota}}/{{.HostConfig.CpuPeriod}}"
                    '|{{index .Config.Labels "deskhand-filter"}}', self.id, timeout=20)
         return r.stdout.decode().strip() if r.returncode == 0 else ""
 
@@ -459,7 +460,7 @@ class Box:
             # No filter, no container: without it a program inside can make namespaces and mounts of its own.
             raise BoxError("People's containers cannot be started on this machine: its list of system calls that containers "
                            f"may use ({SECCOMP}) is missing, and Deskhand builds its own stricter one from it.")
-        want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * 1e9)}|{mark}"
+        want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * PERIOD)}/{PERIOD}|{mark}"
         status, _, have = self._state().partition("|")
         if status and have != want:                # another version of the tools, or other limits: made again (the files stay)
             podman("rm", "-f", "-t", "0", self.id, timeout=60)
@@ -468,7 +469,9 @@ class Box:
             r = podman(
                 "run", "-d", "--name", self.id, "--hostname", self.name, "--network", "none",
                 "--memory", f"{self.limits['memory']}g", "--memory-swap", f"{self.limits['memory']}g",
-                "--cpus", str(self.limits["cpus"]), "--pids-limit", "512",
+                # The processor share is dealt out in hundredths of a second, not tenths: many writers at once spend
+                # a tenth's share in a few milliseconds, and wrote 200 to 350 MB in that burst before anything saw it.
+                "--cpu-period", str(PERIOD), "--cpu-quota", str(int(self.limits["cpus"] * PERIOD)), "--pids-limit", "512",
                 # An ordinary user inside, with no special rights at all: outside it is a user id that owns nothing
                 # but this person's folder (not the owner's own id, which root in the container would be).
                 "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -541,6 +544,14 @@ class Box:
             return found
         except (OSError, AttributeError, TypeError):
             return None
+
+    def at_rest(self) -> bool:
+        """Has everything in the container really stopped, after being held still?"""
+        try:
+            with open(os.path.dirname(self.ice) + "/cgroup.events") as f:
+                return "frozen 1" in f.read()
+        except (OSError, AttributeError, TypeError):
+            return True
 
     def freeze(self, on: bool) -> bool:
         try:
@@ -671,6 +682,7 @@ class Box:
                 end, note, recount = time.monotonic() + limit, "", 0.0
                 begun = time.monotonic() + 1 if cold else 0.0    # (at the latest: a second from now)
                 had, ghost = self._size[1], 0        # their folder at the last count; space gone that no count explains
+                seen, fast = free0, False
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
@@ -693,9 +705,21 @@ class Box:
                         with self.still:
                             held, clear = self.freeze(True), False
                             try:
+                                # Holding still takes hold of a program when it comes back from what it asked of
+                                # the system, and a single write of 400 MB is one such request: three of them at
+                                # once ran on to 1.5 GB. So it is watched until all is at rest; if space goes on
+                                # falling meanwhile, it is ended there and then (which does stop a write half-way).
+                                f1, t1, runaway = free_space(self.dir), time.monotonic(), False
+                                while held and not self.at_rest():
+                                    if f1 - free_space(self.dir) > 48 * 1024 ** 2:
+                                        runaway = fast = True
+                                        break
+                                    if time.monotonic() - t1 > 1:
+                                        break
+                                    time.sleep(0.001)
                                 f1, t1 = free_space(self.dir), time.monotonic()
-                                got, recount = usage(self.files), time.monotonic() + 1
-                                unseen = self.hidden()   # files deleted while still open: room that no folder count shows
+                                got, recount = None if runaway else usage(self.files), time.monotonic() + 1
+                                unseen = 0 if got is None else self.hidden()   # files deleted while still open: room that no folder count shows
                                 clear = not (got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3
                                              or got[1] > FILES_MOST)
                                 if clear and held:
@@ -728,7 +752,10 @@ class Box:
                                         self.freeze(False)
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
-                                if flood else "Stopped: it was filling more disk space than this account has."
+                                if flood else "Stopped: the machine's disk space was falling fast while this was writing "
+                                "one very large piece at once, so it could not be checked in time. If you have room "
+                                "left, run it again; write large files in smaller pieces." if over and fast
+                                else "Stopped: it was filling more disk space than this account has."
                                 if over else f"Stopped after {limit:g} seconds.")
                         p.kill()
                         # what it started inside goes too: the container is stopped and comes back with the next command
@@ -738,7 +765,12 @@ class Box:
                         except subprocess.TimeoutExpired:
                             pass
                         break
-                    time.sleep(0.005 if cold else 0.02)
+                    # Many writers under a processor limit write in bursts: 200 MB in a few milliseconds, then nothing
+                    # for the rest of a tenth of a second. So while space is falling, or little room is left, it is
+                    # looked at every millisecond.
+                    near = free < seen or free0 - free > room - 400 * 1024 ** 2
+                    seen = free
+                    time.sleep((0.001 if near else 0.005) if cold else 0.02)
                 size = out.seek(0, os.SEEK_END)
                 out.seek(max(0, size - 12000))
                 text = out.read().decode("utf-8", "replace").strip()

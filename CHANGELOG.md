@@ -1,5 +1,11 @@
 # Changes
 
+## 0.11.17
+From a fifteenth independent review, which tried once more to break the disk limit and to make the newest checks stop innocent work. It found no new way round and no wrongful stop in about 200 trials; its worst case was 1.3 GB in a 1 GB folder, from many writers at once. Looking into that turned up something larger:
+- Many writers under a processor limit write in bursts (a tenth of a second's share spent in a few milliseconds). The share is now dealt out in hundredths of a second, and a command is looked at every millisecond while space is falling or little room is left. Twelve to two hundred writers at once now end at 1.12 to 1.15 GB.
+- A single write of several hundred megabytes runs to its end even after the container is held still: three at once reached 1.54 GB. If space goes on falling after the hold, the container is now ended there and then, which does stop a write half-way: 1.15 to 1.19 GB.
+- The price, measured: a person whose folder is nearly full, writing 150 MB pieces in single calls while somebody else writes flat out, had two of three runs stopped. Both conditions are needed at once; the message then says what happened and to write in smaller pieces.
+
 ## 0.11.16
 From a fourteenth independent review, of the rework in 0.11.15. The locks, the restart after a stop and forty ordinary commands on a quiet machine held. Three things did not:
 - Two commands of one person running at once ended each other (the clean-up after the first killed the second), and a second one starting just as the first ended could write a whole allowance of its own: 2.03 GB in a 1 GB folder. A person now has one command at a time; a second one, from another chat of theirs, waits its turn.
