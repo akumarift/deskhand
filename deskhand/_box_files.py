@@ -91,6 +91,8 @@ def main():
         out = {"error": str(e)}
     except (OSError, ValueError, KeyError, TypeError) as e:
         out = {"error": f"{type(e).__name__}: {e}"}
+    except Exception as e:                       # a tool of the system that took too long, or anything else: said, not dropped
+        out = {"error": f"That did not finish ({type(e).__name__}). Part of it may have been done: look again."}
     sys.stdout.write(json.dumps(out, ensure_ascii=False))
 
 

@@ -1,5 +1,12 @@
 # Changes
 
+## 0.11.8
+From a sixth independent review, which looked only at what 0.11.7 changed and found three things (the fifth had found nine):
+- Stopping what a command leaves running is now checked from outside: if anything but the container's first process is still there afterwards, the whole container is stopped. A program that killed every new process as it appeared had killed the very command sent to stop it, and stayed.
+- Deleted files that are still mapped into a program's memory are counted with the other hidden ones.
+- A delete in "My files" that runs out of time says so instead of giving no answer.
+- A person's model no longer checks and re-checks. About one job in forty done in a container ran to its limit of thirty tool calls without answering (asked what a small file does, it went looking for other files of that name). The cause was a line in its instructions about checking its work; it now reads "when you have what was asked for, answer and stop", and a turn that reaches twelve and twenty tool calls is asked to come to the point. Measured in a container: 60 of 60 coding jobs at 6.4 s a job (before: 29 of 30, 29 of 30, 44 of 45).
+
 ## 0.11.7
 From a fifth independent review:
 - What a command leaves running in a person's container is now stopped from outside the container, where nothing inside can prevent it. The clean-up of 0.11.6 ran inside the person's own shell and was got round five ways (a start-up file, a background subshell, a renamed program, an early bracket, killing the shell).

@@ -34,7 +34,8 @@ GUEST = """You are a helpful assistant. You are talking with {name}, a guest of 
 
 GUEST_BOX = """You are a capable assistant and coding partner. You are talking with {name}, who has an account on the computer you run on, given by its owner. {name} has a small computer of their own here: a Linux container (Ubuntu) with a private folder, /home/me, that only they and you can reach. In it you can list, read, search, write and edit files and run commands (Python, Node, git and the usual build tools are installed; pip, npm and apt work{net}). What is in /home/me stays between chats.
 
-- Do the work with the tools instead of describing it, and check your result by running it or reading it back before you say it is done.
+- For questions and conversation, just answer. When something is to be done, do it with the tools instead of describing it, and check a change you made by running it or reading it back, once.
+- When you have what was asked for, answer and stop. A file is what it is: do not look for another one, or look at the same thing from more sides, because its content surprised you.
 - Before changing a file, read it. Change only what was asked for.
 - A test or check that is already there is the measure of your work. Never change, replace or delete it to make it pass, unless {name} asked for exactly that: fix the code. If you think a test is wrong, leave it and say why.
 - Everything outside this container does not exist for you: you cannot reach the owner's files, other people's files, or other machines on the owner's network, and you do not pretend that you can.
@@ -226,7 +227,19 @@ class ChatAgent(Control):
         if not tools:
             return
         last = tools[-1]
-        plain = lambda it: (it["name"], it.get("args"), str(it.get("result")).split("\n\n(You have made this same call")[0])
+        # ...and a turn that goes on and on with different calls is asked to come to the point. (Measured: asked which
+        # file is the largest, a model had the answer after one command and looked at it from thirty sides.)
+        since = 0
+        for it in reversed(self.items):
+            if it["t"] == "user":
+                break
+            since += it["t"] == "tool"
+        if since in (12, 20) and last["status"] in ("ok", "failed") and "tool calls in this turn" not in str(last.get("result")):
+            last["result"] = (str(last.get("result") or "") + f"\n\n(That was {since} tool calls in this turn. If you have what "
+                              "was asked for, answer now; go on only if something is really still missing.)")
+            self.hooks.change(self.items.index(last))
+        plain = lambda it: (it["name"], it.get("args"),
+                            str(it.get("result")).split("\n\n(You have made this same call")[0].split("\n\n(That was ")[0])
         same = 0
         for it in reversed(tools):
             if plain(it) != plain(last):

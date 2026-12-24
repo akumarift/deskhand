@@ -576,14 +576,28 @@ class Box:
         finally:
             _turn.release()
 
+    def alone(self) -> bool:
+        """Is the container's first process the only one running in it? Asked from outside."""
+        try:
+            r = podman("top", self.id, "pid", timeout=15)
+            return r.returncode == 0 and r.stdout.decode().split()[1:] == ["1"]
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def clear(self):
-        """Stop every program in the container except its first process (which the system protects from signals
-        sent inside). A file request of the person's that runs at this moment is waited for, briefly."""
+        """Stop every program in the container except its first process. Checked afterwards, from outside: if
+        anything is still there (a program can kill the very command that is sent to kill it), the whole container
+        is stopped, which nothing inside can prevent. A file request that runs at this moment is waited for, briefly."""
+        if self.alone():
+            return
         held = [self.tools.acquire(timeout=3) for _ in range(2)]
         try:
-            podman("exec", "-w", "/", self.id, "/usr/bin/kill", "-9", "-1", timeout=20)
-        except (OSError, subprocess.SubprocessError):
-            self.down()                          # it could not be done that way: the whole container, then
+            try:
+                podman("exec", "-w", "/", self.id, "/usr/bin/kill", "-9", "-1", timeout=20)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if not self.alone():
+                self.down()
         finally:
             for got in held:
                 if got:
@@ -601,6 +615,14 @@ class Box:
                 "        try:\n"
                 "            if os.readlink(d+'/'+n).endswith(' (deleted)'):\n"
                 "                st=os.stat(d+'/'+n); seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
+                "        except OSError: pass\n"
+                "    m='/proc/'+pid+'/map_files'\n"          # ...and those still mapped into memory after their last handle was closed
+                "    try: names=os.listdir(m)\n"
+                "    except OSError: continue\n"
+                "    for n in names:\n"
+                "        try:\n"
+                "            if os.readlink(m+'/'+n).endswith(' (deleted)'):\n"
+                "                st=os.stat(m+'/'+n); seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
                 "        except OSError: pass\n"
                 "print(sum(seen.values()))")
         try:
