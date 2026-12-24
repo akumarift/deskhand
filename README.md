@@ -166,7 +166,8 @@ What an account never gets: your files, commands on your machine, your screen, y
 - Their chats and files are stored on your machine, where you could read them. Tell them.
 - Their computer must be able to reach your machine by SSH, for example in your home network or a VPN such as Tailscale.
 - With internet switched on, what they do on the web comes from your connection.
-- Everyone shares the same models, so several people working at once slow each other down. At most three people's commands run at the same moment.
+- Everyone shares the same models, so several people working at once slow each other down. At most three people's commands run at the same moment, and one per person: a second one from another chat of theirs waits its turn.
+- The disk limit is kept by watching, not by a wall: a command that would take a person past it is stopped, typically within a tenth to a quarter of a gigabyte over. The details and what remains are in [SECURITY.md](SECURITY.md).
 - You, the owner, connect with your normal SSH login and can do everything.
 
 See [SECURITY.md](SECURITY.md).

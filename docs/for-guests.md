@@ -23,7 +23,7 @@ The invitation is a key: whoever has it can use your account. Keep it to yoursel
 - **Your chats and files are stored on your friend's machine.** They could read them. Do not put anything there you would not show them.
 - **You cannot reach your friend's own files**, and the model working for you cannot either. Your space has no view of the rest of their machine or their home network.
 - **Internet in your space** is your friend's choice. If they switched it on, web pages and downloads work; what you do online comes from their connection, so behave as a guest would.
-- **Space and speed are shared.** Your folder has a size limit, a program is stopped after two minutes, and whatever a program leaves running is stopped when it ends. Everyone shares the same models, so answers are slower when several people are working.
+- **Space and speed are shared.** Your folder has a size limit, and a program that would go past it is stopped; when the folder is full, delete something in My files (or ask the model to) before going on. One program runs at a time, a program is stopped after two minutes, and whatever it leaves running is stopped when it ends. Everyone shares the same models, so answers are slower when several people are working.
 - **Nothing on your own computer is touched.** Deskhand on your side is only the window. It will never ask to use your screen, mouse or keyboard for a machine you were invited to; if a window ever does ask that, close it and tell your friend.
 
 ## When something does not work
