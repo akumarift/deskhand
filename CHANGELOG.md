@@ -1,5 +1,15 @@
 # Changes
 
+## 0.11.2
+From a second independent review of the containers. It confirmed that nothing inside reaches the owner's files or a local address, and found these, all fixed here:
+- The disk limit could be beaten in one burst (6 GB written in a second against a 1 GB limit, before the first check). The machine's free space is now read twenty times a second while a command runs: the same attempt stops at about 1.5 GB. A full folder still runs commands, so that things can be deleted; and the machine keeps 20 GB free whatever happens.
+- The clean-up of idle and over-full containers runs on a clock of its own. It ran between connections, so someone reconnecting every few seconds could hold it off for good, and it could hold up the owner's own window.
+- The file tools inside run the system's own Python and ignore everything in the person's folder. A program named `python3` planted there answered in the tools' place, and a start-up file there could make a request hang for good.
+- Switching a person's computer off, or removing them, stops the chat that is working in it. It used to go on and could start the container again.
+- A person has at most four windows connected and two file requests at a time. "My files" moves 10 MB at most each way (the 25 MB stated before never worked above 4 MB).
+- The container no longer sees the machine's list of host names. A long download is no longer cut after five minutes of one-way traffic. A faked error message cannot make the container restart.
+- Still true, and stated plainly: a disk limit without root is an after-the-fact stop, not a wall (expect up to about half a gigabyte of overshoot on a fast disk); the kernel and Podman are trusted; the machine's own public address is not recognised.
+
 ## 0.11.1
 - "My files" for people with a computer of their own: a button at the top of their chat opens their folder on the machine. They can look through it, save a file to their own computer and add one from it (25 MB at most each way; a file added never replaces one that is there). Like their other tools, this works inside their container only.
 - Test runs clean up after themselves however they end: the stand-in model server and the test engine stop when the run that started them is gone. (A killed run had left a stand-in on the model port for a day, and six engines.)

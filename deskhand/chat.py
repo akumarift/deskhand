@@ -383,11 +383,9 @@ class ChatAgent(Control):
             if name == "run_command":
                 if why := guard.command_refusal(a["command"]):
                     raise ToolError(why)
-                if why := b.full():
-                    raise ToolError(why)
                 it["result"] = b.run(a["command"], self._stop_flag.is_set)
             elif name in READERS:
-                r = b.tool(name, a)
+                r = b.tool(name, a, stopped=self._stop_flag.is_set)
                 if r.get("error"):
                     raise ToolError(r["error"])
                 it["result"] = r["result"]
@@ -401,7 +399,7 @@ class ChatAgent(Control):
                     raise ToolError("Not written: this file already exists and you have not read it as it is now in this "
                                     "chat. Read it first. Then use edit_file for a change, or write_file if it really is to "
                                     "be replaced.")
-                plan = b.tool("plan", {"name": name, "args": a})
+                plan = b.tool("plan", {"name": name, "args": a}, stopped=self._stop_flag.is_set)
                 if plan.get("error"):
                     raise ToolError(plan["error"])
                 it["diff"] = plan["diff"]

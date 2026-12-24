@@ -461,12 +461,12 @@ class GuestSide:
         return self._asked(self._own().tool("tree", {"path": str(path)}))
 
     def op_my_file(self, v, path, **_):
-        return self._asked(self._own().tool("get", {"path": str(path)}, timeout=60, most=40_000_000))
+        return self._asked(self._own().tool("get", {"path": str(path), "most": 10_000_000}, timeout=60, most=14_500_000))
 
     def op_put_file(self, v, name, data, path="", **_):
         b = self._own()
-        if len(str(data)) > 34_000_000:                      # 25 MB as base64
-            raise ModelError("That file is too large to add this way (25 MB at most).")
+        if len(str(data)) > 13_800_000:                      # 10 MB as base64
+            raise ModelError("That file is too large to add this way (10 MB at most).")
         if why := b.full():
             raise ModelError(why)
         return self._asked(b.tool("put", {"name": str(name), "data": str(data), "path": str(path)}, timeout=60))
@@ -823,14 +823,16 @@ class Engine:
                 g[k] = bool(change[k])
         self.cfg.save()
         b = box.peek(name)
-        if b is not None:
-            if g.get("on") is False or not g.get("box"):
-                threading.Thread(target=b.down, daemon=True).start()
-            elif not g.get("internet"):
-                b.gate.cut()                         # what is open now is closed, not only what comes next
-        if g.get("on") is False:                      # shown the door now, not at their next message
-            if side := self.sides.pop(name, None):
+        if g.get("on") is False or not g.get("box"):
+            # Their computer is switched off (or the whole account): the chat that is running in it stops, and the
+            # Box its chats hold starts nothing any more. Switched on again, they get a fresh one.
+            if (side := self.sides.get(name)) is not None and (b is not None or g.get("on") is False):
                 side.op_stop()
+            box.retire(name)
+        elif b is not None and not g.get("internet"):
+            b.gate.cut()                             # what is open now is closed, not only what comes next
+        if g.get("on") is False:                      # shown the door now, not at their next message
+            self.sides.pop(name, None)
             for w in list(self.viewers):
                 if w.guest == name:
                     try:
@@ -855,6 +857,8 @@ class Engine:
     def op_remove_guest(self, v, name, **_):
         guests.remove(name)
         gone = self.person(name)
+        if (side := self.sides.get(name)) is not None:
+            side.op_stop()                           # a chat in the middle of a tool call must not bring the container back
         if gone is not None and not box.forget(name, self.tag(gone)):          # now, and checked: the files stay in their folder
             note(f"The container of {name} could not be removed; it carries their invitation's mark and is never reused.")
         self.cfg.guests = [g for g in self.cfg.guests if g["name"] != name]
@@ -1137,7 +1141,8 @@ class Engine:
             with conn.makefile("r", encoding="utf-8") as lines:
                 while True:
                     # A line without end would fill the memory: a guest gets room for a picture, the owner for more.
-                    most = 6_000_000 if v.guest is not None or not v.known else 40_000_000
+                    # (a guest's largest line is a file of 10 MB for their own folder, as base64)
+                    most = 14_500_000 if v.guest is not None or not v.known else 40_000_000
                     line = lines.readline(most + 1)
                     if not line or len(line) > most:
                         break
@@ -1166,6 +1171,9 @@ class Engine:
             # Said once by the guest bridge, before anything from the guest gets through. It cannot be taken
             # back, and a connection that tries it late or with a wrong name is shut out, not let in as owner.
             name = str(req.get("name"))
+            if sum(1 for w in list(self.viewers) if w.guest == name) >= 4:    # one person, a handful of windows: not a hundred
+                v.guest, v.known = "\0nobody", True
+                return
             ok = not v.known and v.guest is None and self.side(name) is not None
             off = not v.known and v.guest is None and (self.person(name) or {}).get("on") is False
             # an account that is switched off keeps its name, so that it is told why nothing works; it still gets nothing
@@ -1230,7 +1238,6 @@ class Engine:
                 if not isinstance(e, TimeoutError):  # out of file handles for a moment: the engine stays up
                     time.sleep(0.5)
                     continue
-                box.sweep()                          # containers nobody has used for a while are stopped
                 idle = time.monotonic() - self.quiet_since > 600
                 if idle and not (self.viewers or self.jobs or self.adding):
                     box.stop_all()

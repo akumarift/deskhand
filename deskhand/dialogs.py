@@ -706,7 +706,7 @@ class MyFilesDialog(QDialog):
         lay.setSpacing(10)
         lay.addWidget(label("This is your own folder on that machine. The model works on these files when you ask "
                             "it to. Double-click a folder to open it; choose a file and save it to this computer, or "
-                            "add one from here (25 MB at most each way).", "muted"))
+                            "add one from here (10 MB at most each way).", "muted"))
         lay.addLayout(top)
         lay.addWidget(self.list, 1)
         lay.addWidget(self.news)
@@ -771,8 +771,8 @@ class MyFilesDialog(QDialog):
         import base64
         import os
         try:
-            if os.path.getsize(name) > 25_000_000:
-                return self.news.setText("That file is larger than 25 MB.")
+            if os.path.getsize(name) > 10_000_000:
+                return self.news.setText("That file is larger than 10 MB.")
             with open(name, "rb") as f:
                 data = base64.b64encode(f.read()).decode()
         except OSError as e:

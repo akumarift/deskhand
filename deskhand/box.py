@@ -34,7 +34,9 @@ IDLE = 900                                   # a container nobody has used for t
 DEFAULTS = {"memory": 2, "cpus": 2, "disk": 5}             # GB, processors, GB
 FILES_MOST = 300_000                         # entries in a person's folder: a million empty files are a full disk too
 GATE_MOST = 32                               # connections one person may have open through the gate
-GATE_IDLE = 300                              # seconds a connection may stay silent
+GATE_IDLE = 300                              # seconds a connection may stay silent in BOTH directions
+RESERVE = 20 * 1024 ** 3                     # free space the machine keeps whatever people's containers do
+PY = ["/usr/bin/python3", "-I"]              # the file tools inside: this python, deaf to what is in the person's folder
 FILE = '''FROM {base}
 ENV DEBIAN_FRONTEND=noninteractive HOME=/home/me LANG=C.UTF-8 PIP_BREAK_SYSTEM_PACKAGES=1 PIP_USER=1 \
     PYTHONUSERBASE=/home/me/.local NPM_CONFIG_PREFIX=/home/me/.npm-global PATH=/home/me/.local/bin:/home/me/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -96,10 +98,12 @@ def image_ready() -> bool:
 def build(wait=False) -> str:
     """Make the image if it is not there yet (a few minutes, once per version). Returns the state:
     "ready", "building" or "failed: why"."""
+    if _building["state"] == "ready" and _building.get("image") == image():
+        return "ready"                           # known already: no question to podman, no lock
+    if image_ready():
+        _building.update(state="ready", image=image())
+        return "ready"
     with _lock:
-        if image_ready():
-            _building["state"] = "ready"
-            return "ready"
         if _building["state"] == "building":
             started = False
         else:
@@ -115,7 +119,7 @@ def build(wait=False) -> str:
                 r = podman("build", "-q", "-t", image(), d, timeout=1800)
             if r.returncode:
                 raise BoxError((r.stderr or r.stdout).decode("utf-8", "replace").strip()[-400:])
-            _building["state"] = "ready"
+            _building.update(state="ready", image=image())
         except (OSError, subprocess.SubprocessError, BoxError) as e:
             _building.update(state="failed", error=str(e) or type(e).__name__)
     if started:
@@ -268,11 +272,10 @@ class Gate:
             if lead:
                 up.sendall(lead)
             self.open_now.add(up)
-            c.settimeout(GATE_IDLE)              # a connection that says nothing for this long is closed
-            up.settimeout(GATE_IDLE)
-            t = threading.Thread(target=_pipe, args=(c, up), daemon=True)
+            seen = [time.monotonic()]            # closed when nothing has moved in either direction for GATE_IDLE
+            t = threading.Thread(target=_pipe, args=(c, up, seen), daemon=True)
             t.start()
-            _pipe(up, c)
+            _pipe(up, c, seen)
             t.join(2)
         except OSError:
             pass
@@ -285,20 +288,42 @@ class Gate:
                     pass
 
 
-def usage(folder: Path) -> tuple:
+def usage(folder: Path):
     """(bytes on disk, entries) of a person's folder, as the system counts them: every file and folder takes at
-    least a block, and nothing they do to permissions hides it (the count runs with the rights of their container)."""
+    least a block, and nothing they do to permissions hides it (the count runs with the rights of their container).
+    None when it could not be counted: the caller then keeps what it knew, or assumes the worst."""
     try:
-        a = podman("unshare", "du", "-s", "--block-size=1", str(folder), timeout=60).stdout.split()
-        b = podman("unshare", "du", "-s", "--inodes", str(folder), timeout=60).stdout.split()
-        return int(a[0]), int(b[0])
+        a = podman("unshare", "du", "-s", "--block-size=1", str(folder), timeout=60)
+        b = podman("unshare", "du", "-s", "--inodes", str(folder), timeout=60)
+        return int(a.stdout.split()[0]), int(b.stdout.split()[0])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-        return 0, 0
+        return None
 
 
-def _pipe(a, b):
+def free_space(folder: Path) -> int:
     try:
-        while data := a.recv(65536):
+        st = os.statvfs(folder)
+        return st.f_bavail * st.f_frsize
+    except OSError:
+        return 1 << 62
+
+
+def _pipe(a, b, seen=None):
+    """Pass bytes from a to b until one side ends. `seen` is the pair's shared clock: a side that is silent is
+    not closed while the other still sends (a long download is one-way for minutes)."""
+    seen = seen if seen is not None else [time.monotonic()]
+    try:
+        a.settimeout(15)
+        while True:
+            try:
+                data = a.recv(65536)
+            except TimeoutError:
+                if time.monotonic() - seen[0] > GATE_IDLE:
+                    break
+                continue
+            if not data:
+                break
+            seen[0] = time.monotonic()
             b.sendall(data)
     except OSError:
         pass
@@ -321,6 +346,8 @@ class Box:
         self.limits = {**DEFAULTS, **{k: v for k, v in (limits or {}).items() if k in DEFAULTS and v}}
         self.gate = Gate(self.run_dir / "proxy.sock", internet)
         self.used, self._size = 0.0, (0.0, 0, 0)
+        self.retired = False                     # switched off or removed: this object starts nothing any more
+        self.tools = threading.Semaphore(2)      # file requests of this person at the same moment
 
     # -- life
     def _state(self) -> str:
@@ -343,6 +370,8 @@ class Box:
             raise BoxError(f"The container did not answer in time ({type(e).__name__}). Try again.") from None
 
     def _up(self):
+        if self.retired:
+            raise BoxError("This account's computer has been switched off by the owner of the machine.")
         self.files.mkdir(parents=True, exist_ok=True)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         if self.gate.srv is None:
@@ -362,7 +391,7 @@ class Box:
                 "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 # The system inside cannot be written to. What a person keeps is in their folder, where it is counted;
                 # scratch space is memory, inside their memory limit.
-                "--read-only", "--read-only-tmpfs=false",
+                "--read-only", "--read-only-tmpfs=false", "--no-hosts",
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777", "--tmpfs", "/var/tmp:rw,nosuid,nodev,size=64m,mode=1777",
                 "--tmpfs", "/run:rw,nosuid,nodev,size=8m,mode=755",
                 "-v", f"{self.files}:{HOME}:rw,U,nosuid,nodev", "-v", f"{self.run_dir}:/run/dh:ro",
@@ -400,56 +429,76 @@ class Box:
 
     # -- space
     def size(self) -> int:
-        """Bytes on disk in the person's folder, counted at most twice a minute."""
+        """Bytes on disk in the person's folder, counted at most twice a minute. A count that fails keeps the last
+        one; with none to keep, the folder counts as full."""
         now = time.monotonic()
+        if not self.files.is_dir():
+            return 0                             # nothing made yet
         if now - self._size[0] > 30:
-            self._size = (now, *usage(self.files))
+            got = usage(self.files)
+            if got is not None:
+                self._size = (now, *got)
+            elif not self._size[0]:
+                self._size = (now, 1 << 60, 0)
+            else:
+                self._size = (now, self._size[1], self._size[2])
         return self._size[1]
 
     def full(self) -> str:
         size = self.size()
         if size > self.limits["disk"] * 1024 ** 3:
-            return (f"Your space here is full ({size / 1024 ** 3:.1f} of {self.limits['disk']:g} GB). "
+            return (f"Your space here is full ({min(size, 1 << 50) / 1024 ** 3:.1f} of {self.limits['disk']:g} GB). "
                     "Delete something first.")
         if self._size[2] > FILES_MOST:
             return f"There are more than {FILES_MOST:,} files and folders in your space here. Delete some first."
+        if free_space(self.dir) < RESERVE:
+            return "This machine is nearly out of disk space, so nothing more can be written here for now."
         return ""
+
+    def room(self) -> int:
+        """Bytes this person may still write, as far as is known."""
+        return max(0, int(self.limits["disk"] * 1024 ** 3) - self._size[1])
 
     # -- work
     def run(self, command: str, stopped, limit: float = 120) -> str:
         """One command inside, as shell.run does it outside: with a time limit and a Stop that works."""
-        out = self._run(command, stopped, limit)
-        # podman's own complaint and nothing else (a command that merely prints these words is not meant)
-        if re.match(r"Exit code (125|126|127|255)\.\nError: (OCI runtime error|container state improper|can only create exec)", out) \
-                and len(out) < 600:
-            # The container cannot take another process (a command filled it with its own: a fork bomb) or has
-            # fallen over. It is started afresh, the files stay, and the command gets one more go.
+        out, said = self._run(command, stopped, limit)
+        if said:
+            # podman itself could not start it (its own words, which a command cannot fake: the command's output
+            # is kept apart): the container is full of processes or has fallen over. Afresh, once; the files stay.
             self.down()
-            out = self._run(command, stopped, limit)
+            out, said = self._run(command, stopped, limit)
+            if said:
+                return "Not run: the container could not take the command (" + said[:200] + ")."
         return out
 
-    def _run(self, command: str, stopped, limit: float) -> str:
+    def _run(self, command: str, stopped, limit: float) -> tuple:
         self.up()
-        waited = time.monotonic()
+        self.size()                              # (a full space does not stop a command: deleting is a command too.
+        waited = time.monotonic()                #  What stops is one that takes more than is left.)
         while not _turn.acquire(timeout=0.2):
             if stopped():
-                return "Stopped by the user."
+                return "Stopped by the user.", ""
             if time.monotonic() - waited > 600:
-                return "Not run: other people's commands kept this machine busy for ten minutes. Try again."
+                return "Not run: other people's commands kept this machine busy for ten minutes. Try again.", ""
         try:
             env = [x for k, v in PROXY.items() for x in ("-e", f"{k}={v}")]
-            with tempfile.TemporaryFile() as out:
-                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", command],
-                                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-                end, note, look, over = time.monotonic() + limit, "", time.monotonic() + 10, ""
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                # what the command writes, errors included, goes to `out`; `err` gets only what podman itself says
+                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", "exec 2>&1\n" + command],
+                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+                end, note = time.monotonic() + limit, ""
+                free0, room = free_space(self.dir), self.room() + 100 * 1024 ** 2
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
-                    if time.monotonic() > look:      # a command that fills the person's space is stopped while it runs
-                        self._size, look = (0.0, self._size[1], self._size[2]), time.monotonic() + 15
-                        over = self.full()
+                    # The machine's free space is read on every pass (it costs nothing): a command that has taken
+                    # more than this person's room, or the machine below its reserve, is stopped within moments.
+                    free = free_space(self.dir)
+                    over = free0 - free > room or free < RESERVE
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
-                                if flood else "Stopped: " + over if over else f"Stopped after {limit:g} seconds.")
+                                if flood else "Stopped: it was filling more disk space than this account has."
+                                if over else f"Stopped after {limit:g} seconds.")
                         p.kill()
                         # what it started inside goes too: the container is stopped and comes back with the next command
                         self.down()
@@ -462,19 +511,32 @@ class Box:
                 size = out.seek(0, os.SEEK_END)
                 out.seek(max(0, size - 12000))
                 text = out.read().decode("utf-8", "replace").strip()
+                err.seek(0)
+                said = err.read(2000).decode("utf-8", "replace").strip()
             self.used = time.monotonic()
             self._size = (0.0, self._size[1], self._size[2])   # count again next time: the command may have written a lot
-            return f"{note or f'Exit code {p.returncode}.'}\n{text or '(no output)'}"
+            if not note and said and p.returncode in (125, 126, 127, 255) and not text:
+                return "", said                  # podman could not run it at all
+            return f"{note or f'Exit code {p.returncode}.'}\n{text or '(no output)'}", ""
         finally:
             _turn.release()
 
-    def tool(self, op: str, args: dict, timeout=40, again=True, most=6_000_000) -> dict:
-        """One request to the file tools inside."""
+    def tool(self, op: str, args: dict, timeout=40, again=True, most=6_000_000, stopped=lambda: False) -> dict:
+        """One request to the file tools inside. The answer is read up to `most` bytes and no further, the whole
+        call has a deadline, and it runs the image's own python with nothing from the person's folder on its path:
+        whatever they put there, it can neither answer in the tools' place nor hold the engine up."""
         self.up()
-        # The answer is read up to a few megabytes and no further: whatever sits at that path inside, it cannot
-        # make the engine hold gigabytes.
+        if not self.tools.acquire(timeout=20):
+            return {"error": "Two of your file requests are still running. Try again in a moment."}
         try:
-            p = subprocess.Popen(["podman", "exec", "-i", "-w", HOME, self.id, "python3", "/usr/local/lib/dh/files.py"],
+            return self._tool(op, args, timeout, again, most, stopped)
+        finally:
+            self.tools.release()
+
+    def _tool(self, op, args, timeout, again, most, stopped) -> dict:
+        try:
+            p = subprocess.Popen(["podman", "exec", "-i", "-w", "/", "-e", "PATH=/usr/bin:/bin", self.id, *PY,
+                                  "/usr/local/lib/dh/files.py"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             return {"error": f"The container could not be reached ({type(e).__name__})."}
@@ -482,39 +544,54 @@ class Box:
 
         def read(pipe, into, cap):
             n = 0
-            while chunk := pipe.read(65536):
-                n += len(chunk)
-                if n <= cap:
-                    into.append(chunk)
-                else:
-                    into.append(None)
-                    break
-        readers = [threading.Thread(target=read, args=(p.stdout, got, most), daemon=True),
-                   threading.Thread(target=read, args=(p.stderr, err, 20000), daemon=True)]
-        for t in readers:
+            try:
+                while chunk := pipe.read(65536):
+                    n += len(chunk)
+                    if n <= cap:
+                        into.append(chunk)
+                    else:
+                        into.append(None)
+                        break
+            except (OSError, ValueError):
+                pass
+
+        def write():
+            try:
+                p.stdin.write(json.dumps({"op": op, "args": args}).encode())
+                p.stdin.close()
+            except (OSError, ValueError):
+                pass
+        for t in (threading.Thread(target=read, args=(p.stdout, got, most), daemon=True),
+                  threading.Thread(target=read, args=(p.stderr, err, 20000), daemon=True),
+                  threading.Thread(target=write, daemon=True)):
             t.start()
-        try:
-            p.stdin.write(json.dumps({"op": op, "args": args}).encode())
-            p.stdin.close()
-        except OSError:
-            pass
-        while p.poll() is None and time.monotonic() < end and None not in got:
+        while p.poll() is None and time.monotonic() < end and None not in got and not stopped():
             time.sleep(0.02)
         if p.poll() is None:
             p.kill()
-            return {"error": "That took too long and was stopped." if None not in got else "The answer was too large."}
-        for t in readers:
-            t.join(2)
+            for pipe in (p.stdin, p.stdout, p.stderr):
+                try:
+                    pipe.close()
+                except (OSError, ValueError):
+                    pass
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            return {"error": "Stopped." if stopped() else "The answer was too large." if None in got
+                    else "That took too long and was stopped."}
+        time.sleep(0.05)                         # the readers take the last of it
         self.used = time.monotonic()
         if None in got:
             return {"error": "The answer was too large."}
-        out, said = b"".join(got), b"".join(x for x in err if x)
+        out, said = b"".join(x for x in got if x), b"".join(x for x in err if x)
         try:
-            return json.loads(out.decode("utf-8", "replace"))
+            r = json.loads(out.decode("utf-8", "replace"))
+            return r if isinstance(r, dict) else {"error": "The file tools in the container gave no proper answer."}
         except ValueError:
-            if again and b"OCI runtime error" in said:                    # full of processes: afresh, once
+            if again and p.returncode in (125, 126, 127, 255) and said:   # full of processes: afresh, once
                 self.down()
-                return self.tool(op, args, timeout, again=False, most=most)
+                return self._tool(op, args, timeout, False, most, stopped)
             return {"error": "The file tools in the container did not answer: "
                              + (said or out).decode("utf-8", "replace").strip()[-200:]}
 
@@ -522,6 +599,7 @@ class Box:
 def box(name: str, limits: dict | None = None, internet=lambda: False, tag: str = "") -> Box:
     """The one Box object of a person (so that its gate and its counters are shared by all their chats), with the
     limits and the internet switch as they are set now. To look only, use `peek`."""
+    keep_sweeping()
     with _lock:
         b = _boxes.get(name)
         if b is not None and b.id != Box(name, tag=tag).id:           # the same name, another invitation
@@ -541,24 +619,52 @@ def peek(name: str):
     return _boxes.get(name)
 
 
+def retire(name: str):
+    """The owner switched this person's computer off, or their account: what runs is stopped, and the Box object
+    their chats still hold starts nothing any more. Switched on again, they get a new one."""
+    with _lock:
+        b = _boxes.pop(name, None)
+    if b is not None:
+        b.retired = True
+        b.down()
+
+
 def forget(name: str, tag: str = "") -> bool:
     """The container goes, now. True when it is really gone. The person's files stay in their folder."""
     with _lock:
         b = _boxes.pop(name, None)
-    return bool((b or Box(name, tag=tag)).remove())
+    b = b or Box(name, tag=tag)
+    b.retired = True
+    return bool(b.remove())
 
 
 def sweep():
-    """Stop the containers nobody has used for a while, and any whose person has filled their space meanwhile
-    (a program left running in the background can do that). Called every few seconds by the engine."""
+    """Stop the containers nobody has used for a while, any whose person has filled their space meanwhile (a
+    program left running in the background can do that), and all of them when the machine runs low on disk."""
+    low = any(free_space(b.dir) < RESERVE for b in list(_boxes.values())[:1])
     for b in list(_boxes.values()):
         if not b.used:
             continue
-        if time.monotonic() - b.used > IDLE:
+        if low or time.monotonic() - b.used > IDLE:
             b.used = 0.0
             b.down()
-        elif time.monotonic() - b._size[0] > 60 and b.full():
-            b.down()                             # their next command says why and starts it again
+        elif time.monotonic() - b._size[0] > 20 and b.full():
+            b.used = 0.0
+            b.down()                             # their next command says why
+
+
+def keep_sweeping():
+    """A thread of its own: every few seconds, whatever else the engine is doing and whoever is connecting."""
+    def loop():
+        while True:
+            time.sleep(5)
+            try:
+                sweep()
+            except Exception:
+                pass
+    if not _building.get("sweeping"):
+        _building["sweeping"] = True
+        threading.Thread(target=loop, daemon=True).start()
 
 
 def stop_all():

@@ -21,6 +21,7 @@ rest = sys.argv[3:]
 repeats = int(rest.pop(0)) if rest and rest[0].isdigit() else 2
 opts = dict(a.split("=", 1) for a in rest)
 only = set(opts.pop("only", "").split(",")) - {""}
+IN_A_BOX = opts.pop("box", "") == "1"
 BOX = Path.home() / "dh-chat"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", LABEL + ".jsonl")
 cfg = Settings.load(); cfg.save = lambda: None            # nothing set here may ever reach the owner's settings file
@@ -29,7 +30,29 @@ for k, v in opts.items(): setattr(cfg, k, json.loads(v))
 lib = Library(cfg); lib.refresh(); model = lib.get(os.environ.get("MODEL", "http://127.0.0.1:8082|slot-b"))
 
 
+# box=1 on the command line: the same jobs, done for a pretend guest inside a container of their own (see
+# deskhand/box.py). The files are put in and the checks are run inside it; nothing a model wrote runs out here.
+INBOX = IN_A_BOX
+GUEST = None
+if INBOX:
+    from deskhand import box as boxes
+    if boxes.build(wait=True) != "ready":
+        sys.exit("The image for people's containers could not be built here.")
+    GUEST = boxes.Box("zz-bench", {"memory": 2, "cpus": 2, "disk": 2}, internet=lambda: True, tag="bench")
+    GUEST.dir = Path.home() / "dh-box"
+    GUEST.files, GUEST.run_dir = GUEST.dir / "files", GUEST.dir / "run"
+    GUEST.gate = boxes.Gate(GUEST.run_dir / "proxy.sock", lambda: True)
+    BOX = GUEST.files
+
+
 def py(*args, cwd=BOX, limit=20):
+    if GUEST is not None:
+        import shlex
+        where = "/home/me" + str(cwd)[len(str(BOX)):] if str(cwd).startswith(str(BOX)) else "/home/me"
+        out = GUEST.run("cd " + shlex.quote(where) + " && python3 " + " ".join(shlex.quote(str(a)) for a in args), lambda: False, limit)
+        head, _, rest = out.partition("\n")
+        code = int(head[10:-1]) if head.startswith("Exit code ") and head[10:-1].lstrip("-").isdigit() else 1
+        return code, "" if rest == "(no output)" else rest.strip()
     try:
         r = subprocess.run([sys.executable if False else "python3", *args], cwd=cwd, capture_output=True, text=True, timeout=limit)
         return r.returncode, (r.stdout + r.stderr).strip()
@@ -184,14 +207,21 @@ total = []
 for rep in range(repeats):
     for t in TASKS:
         if only and t.name not in only: continue
-        shutil.rmtree(BOX, ignore_errors=True); BOX.mkdir(parents=True)
-        for name, text in t.files.items():
-            (BOX / name).parent.mkdir(parents=True, exist_ok=True); (BOX / name).write_text(text)
+        if GUEST is not None:
+            GUEST.run("cd /home/me && find . -mindepth 1 -maxdepth 1 ! -name .local ! -name .cache -exec rm -rf {} +", lambda: False, 60)
+            for name, text in t.files.items():
+                r = GUEST.tool("apply", {"path": name, "new": text})
+                assert not r.get("error"), r
+        else:
+            shutil.rmtree(BOX, ignore_errors=True); BOX.mkdir(parents=True)
+            for name, text in t.files.items():
+                (BOX / name).parent.mkdir(parents=True, exist_ok=True); (BOX / name).write_text(text)
         items = [{"t": "user", "text": t.ask}]
         h, c = H(items), Counting(model)
         row = {"task": t.name, "rep": rep + 1, "pass": False}
         try:
-            a = ChatAgent(items, str(BOX), c, c, open_desktop if MIXED else None, cfg, h)
+            a = (ChatAgent(items, str(BOX), c, c, None, cfg, h, guest="bench", box=GUEST) if GUEST is not None else
+                 ChatAgent(items, str(BOX), c, c, open_desktop if MIXED else None, cfg, h))
             t0 = time.time()
             limit = threading.Timer(240, a.stop); limit.daemon = True; limit.start()
             a.run(); limit.cancel()
@@ -208,7 +238,11 @@ for rep in range(repeats):
         open(OUT, "a").write(json.dumps(row, ensure_ascii=False) + "\n")
         print("%-14s %d %s %5.1fs %2d calls %2d tools %d failed %5d tok | %s" % (t.name, rep + 1, "PASS" if row["pass"] else "fail", row.get("secs", 0),
               row.get("asks", 0), row.get("steps", 0), row.get("failed", 0), row.get("tokens", 0), (row.get("error") or row.get("said", ""))[-70:].replace("\n", " ")), flush=True)
-shutil.rmtree(BOX, ignore_errors=True)
+if GUEST is not None:
+    GUEST.remove()
+    subprocess.run(["podman", "unshare", "rm", "-rf", str(GUEST.dir)], capture_output=True)
+else:
+    shutil.rmtree(BOX, ignore_errors=True)
 n = len(total) or 1
 print("%s: %d of %d passed, %.1f s per task, %.1f model calls, %.1f tool calls, %.2f failed tool calls per task" % (
     LABEL, sum(r["pass"] for r in total), len(total), sum(r.get("secs", 0) for r in total) / n, sum(r.get("asks", 0) for r in total) / n,

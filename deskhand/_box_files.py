@@ -38,8 +38,8 @@ def main():
             p = f.path(a["path"])
             if not p.is_file():
                 raise ToolError("That is not a file.")
-            if p.stat().st_size > int(a.get("most") or 25_000_000):
-                raise ToolError("That file is too large to fetch this way (25 MB at most). Ask the model to zip or split it.")
+            if p.stat().st_size > int(a.get("most") or 10_000_000):
+                raise ToolError("That file is too large to fetch this way (10 MB at most). Ask the model to zip or split it.")
             out = {"name": p.name, "data": base64.b64encode(p.read_bytes()).decode()}
         elif op == "put":                        # one file from the person's own computer
             import base64
