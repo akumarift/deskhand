@@ -157,6 +157,8 @@ Each person has a row that shows whether they are connected, when they were last
 - **Has a computer of their own.** A private container on your machine with a folder of their own (needs Podman on the machine; the first use sets it up once, about 0.7 GB). In it the model reads and writes their files and runs commands for them: Python, Node, git and the usual build tools are there, and `pip` and `npm` install into their folder. A "My files" button in their window lets them look through the folder, save a file to their own computer and add one from it (10 MB each way).
 - **Internet in it**, and its **memory, processors and disk space** (2 GB, 2 processors and 5 GB unless you change them).
 
+There is a page to send along with the invitation: [docs/for-guests.md](docs/for-guests.md).
+
 What an account never gets: your files, commands on your machine, your screen, your settings, your chats and notes, other people's containers. Without a computer of their own the model has no tools in their chats except pictures, if you allowed those.
 
 - Each invitation is a key that can only start Deskhand's own connection on your machine: no terminal, no file transfer, no forwarding.
