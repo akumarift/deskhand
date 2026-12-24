@@ -496,8 +496,8 @@ class GuestSide:
 
     def op_hello(self, v, **_):
         ms = self._models()
-        if (g := self.e.person(self.name)) is not None:
-            g["seen"] = int(time.time())
+        if (g := self.e.person(self.name)) is not None and time.time() - g.get("seen", 0) > 60:
+            g["seen"] = int(time.time())             # (written down at most once a minute)
             self.e.cfg.save()
         return {"version": __version__, "host": socket.gethostname(), "guest": self.name, "chats": self.chats.list(),
                 "box": bool((self.e.person(self.name) or {}).get("box")),
@@ -603,8 +603,8 @@ class Engine:
     def __init__(self):
         self.cfg, self.chats, self.memory = Settings.load(), Chats(), Memory()
         self.cfg.grow()
-        if any(g.get("box") for g in self.cfg.guests):
-            threading.Thread(target=box.stop_strays, daemon=True).start()
+        # containers an earlier engine left running have nobody behind their gate and nobody counting their disk
+        threading.Thread(target=lambda: shutil.which("podman") and box.stop_strays(), daemon=True).start()
         self.cfg.folder = self.cfg.folder or str(Path.home())
         if self.cfg.tuned < 1:                       # settings saved by an older version: move its old default along
             if self.cfg.image_side == 1280:
@@ -1274,8 +1274,8 @@ class Engine:
             out = {"re": rid, "error": (e.args[0] if isinstance(e, KeyError) and e.args else str(e)) or type(e).__name__}
         if rid is not None:
             v.send(out)
-        if op == "hello" and "error" not in out:
-            self.viewers.append(v)               # from here on it gets the news too
+        if op == "hello" and "error" not in out and v not in self.viewers:
+            self.viewers.append(v)               # from here on it gets the news too (once, however often it says hello)
 
     def _hotkey(self):
         """Ctrl+Shift+F12 on this machine's own keyboard stops everything."""
@@ -1350,6 +1350,11 @@ def dial(start=True) -> socket.socket:
 
 def run_engine():
     join_session()
+    try:                                             # told to end (a logout, a shutdown): people's containers are stopped first
+        import signal
+        signal.signal(signal.SIGTERM, lambda *a: (box.stop_all(), os._exit(0)))
+    except (ValueError, OSError):
+        pass
     if (watch := os.environ.get("DESKHAND_DIE_WITH", "")).isdigit():
         # Started by a test run: it ends when that run is gone, however the run ended. (Six engines of killed
         # test runs were found a day later, still holding their models' stand-ins.)

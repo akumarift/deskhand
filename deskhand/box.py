@@ -26,7 +26,10 @@ from pathlib import Path
 
 from .settings import data_dir
 
-BASE = "docker.io/library/ubuntu:24.04"
+# The base system, by its exact content (Ubuntu 24.04 as of 23 December 2026): a changed image under the same tag
+# would otherwise supply the very programs the limits rely on.
+BASE = "docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
+SECCOMP = "/usr/share/containers/seccomp.json"
 HOME = "/home/me"
 PORTS = {80, 443}
 AT_ONCE = 3                                  # people's commands running at the same moment; the next one waits
@@ -46,7 +49,7 @@ COPY tools.py files.py net.py /usr/local/lib/dh/
 RUN mkdir -p /home/me /run/dh && chown 1000:1000 /home/me
 USER 1000:1000
 WORKDIR /home/me
-CMD ["python3", "/usr/local/lib/dh/net.py"]
+CMD ["/usr/bin/python3", "-I", "/usr/local/lib/dh/net.py"]
 '''
 PROXY = {"http_proxy": "http://127.0.0.1:3128", "https_proxy": "http://127.0.0.1:3128",
          "HTTP_PROXY": "http://127.0.0.1:3128", "HTTPS_PROXY": "http://127.0.0.1:3128", "no_proxy": "localhost,127.0.0.1"}
@@ -86,6 +89,37 @@ def _available() -> str:
     except (OSError, subprocess.SubprocessError):
         return "Podman did not answer."
     return ""
+
+
+def filter_file() -> str:
+    """A system-call filter for people's containers: the machine's usual one for containers, minus everything
+    that makes new namespaces or mounts. Inside a namespace of its own a program is "root" there, which is no way
+    out by itself but opens parts of the kernel that most ways out have come through. "" where it cannot be made."""
+    out = data_dir() / "box-seccomp.json"
+    try:
+        if out.exists() and out.stat().st_mtime >= os.stat(SECCOMP).st_mtime and out.stat().st_mtime >= os.stat(__file__).st_mtime:
+            return str(out)
+        d = json.loads(Path(SECCOMP).read_text())
+        gone = {"unshare", "setns", "mount", "umount", "umount2", "pivot_root", "clone", "clone3", "move_mount", "open_tree",
+                "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr", "chroot", "bpf", "perf_event_open", "userfaultfd",
+                "keyctl", "add_key", "request_key", "ptrace", "process_vm_readv", "process_vm_writev", "kexec_load",
+                "init_module", "finit_module", "delete_module", "swapon", "swapoff", "reboot", "name_to_handle_at",
+                "open_by_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register"}
+        rules = []
+        for r in d.get("syscalls", []):
+            names = [n for n in r.get("names", []) if n not in gone]
+            if names:
+                rules.append({**r, "names": names})
+        # new threads and processes, yes; with a new namespace of any kind, no (the mask is every CLONE_NEW* flag)
+        rules.append({"names": ["clone"], "action": "SCMP_ACT_ALLOW",
+                      "args": [{"index": 0, "value": 0x7E020000, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]})
+        rules.append({"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38})      # "not there": programs fall back to clone
+        d["syscalls"] = rules
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(d))
+        return str(out)
+    except (OSError, ValueError, KeyError):
+        return ""
 
 
 def _sources() -> dict:
@@ -132,6 +166,13 @@ def build(wait=False) -> str:
             if r.returncode:
                 raise BoxError((r.stderr or r.stdout).decode("utf-8", "replace").strip()[-400:])
             _building.update(state="ready", image=image())
+            try:                                     # earlier versions of the image: gone, unless a container still uses one
+                tags = podman("images", "--format", "{{.Repository}}:{{.Tag}}", "localhost/deskhand-box", timeout=30).stdout.decode().split()
+                for t in tags:
+                    if t != image():
+                        podman("rmi", t, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                pass
         except (OSError, subprocess.SubprocessError, BoxError) as e:
             _building.update(state="failed", error=str(e) or type(e).__name__)
     if started:
@@ -407,6 +448,7 @@ class Box:
                 # An ordinary user inside, with no special rights at all: outside it is a user id that owns nothing
                 # but this person's folder (not the owner's own id, which root in the container would be).
                 "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                *(("--security-opt", "seccomp=" + sec) if (sec := filter_file()) else ()),
                 # A range of user ids of its own for each container: the limits the kernel keeps per user (file
                 # watches, for one) are then per person, and no two people's files share an owner on the machine.
                 "--userns", "auto:size=2000",
@@ -521,7 +563,8 @@ class Box:
                 # left: the system itself stops the write there, however fast the disk is.
                 cap = f"ulimit -f {max(1, room // 1024)}\n"
                 # (not a login shell: nothing in the person's folder runs before or after the command by itself)
-                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-c", "exec 2>&1\n" + cap + command],
+                # (the system's own shell by its full name: one of that name in the person's folder would not set the limit)
+                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "/usr/bin/bash", "-c", "exec 2>&1\n" + cap + command],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                 end, note, recount = time.monotonic() + limit, "", 0.0
                 while p.poll() is None:
@@ -764,7 +807,8 @@ def sweep():
             b.used = 0.0
             b.down()
         elif time.monotonic() - b._size[0] > (5 if time.monotonic() - b.wrote < 600 else 30) \
-                and (setattr(b, "_size", (0.0, b._size[1], b._size[2])) or b.full()):     # counted now, not from memory
+                and (setattr(b, "_size", (0.0, b._size[1], b._size[2])) or b.full()
+                     or b.size() + b.hidden() > b.limits["disk"] * 1024 ** 3):             # counted now, hidden files included
             b.used = 0.0                         # (counted every five seconds for ten minutes after a command: a program
             b.down()                             #  it left running may still be writing.) Their next command says why.
 

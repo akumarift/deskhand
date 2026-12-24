@@ -1,5 +1,14 @@
 # Changes
 
+## 0.11.9
+From a seventh independent review. The fixes of the sixth held; a fresh look at the whole design found these:
+- A person could replace their container's first program. It was started by its short name, and the search path begins in the person's own folder; their replacement then survived every clean-up and wrote without limit. It is started by its full name now, as is the shell their commands run in, and neither reads anything from the person's folder.
+- Inside a container, new namespaces and mounts are refused (a system-call filter). They gave a program "root" in a small world of its own: no way out by itself, but a door to the parts of the kernel most ways out have come through. Threads, worker processes, pip, npm and git are unaffected.
+- Hidden files (deleted but still open or mapped) are part of the regular count every five seconds, not only of the count during a command.
+- Saying hello again and again no longer grows the engine's list of windows; "last seen" is written at most once a minute.
+- When the engine is told to end, people's containers are stopped first, and containers left running by an engine that died are stopped at the next start.
+- The base system for the containers is fixed by its exact content, not by a name that can come to mean something else, and earlier versions of the built system are removed (ten of them, 7 GB, had piled up on the test machine).
+
 ## 0.11.8
 From a sixth independent review, which looked only at what 0.11.7 changed and found three things (the fifth had found nine):
 - Stopping what a command leaves running is now checked from outside: if anything but the container's first process is still there afterwards, the whole container is stopped. A program that killed every new process as it appeared had killed the very command sent to stop it, and stayed.
