@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.11
+From a ninth independent review (cut short part-way through its disk tests; what it did not reach goes to the next):
+- A person could slow the whole engine by sending very large lines full of structure: each took a quarter of a second of the engine to take apart, and a few connections doing nothing else made a request of the owner's take many seconds. A person's connection that sends such a line, or more than 80 MB in a minute, is now closed. (A file for their folder is one long piece of text and passes.)
+- The count of hidden files no longer reads "none" when the list of programs could not be had; it tries three times and then assumes the worst.
+
 ## 0.11.10
 From an eighth independent review. The seventh round's fixes held, nothing reached the owner's files, and nothing it found was serious; seven smaller things:
 - Only ordinary kinds of socket can be opened in a person's container. One unusual kind (between a machine and its virtual machines) does not ask whether there is a network and reached the machine itself; nothing listens there today.

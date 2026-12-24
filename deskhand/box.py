@@ -689,7 +689,13 @@ class Box:
                 "        except OSError: pass\n"
                 "print(sum(seen.values()))")
         try:
-            pids = podman("top", self.id, "hpid", timeout=15).stdout.decode().split()[1:]
+            for _ in range(3):                       # (it fails now and then while programs inside come and go)
+                top = podman("top", self.id, "hpid", timeout=15)
+                if top.returncode == 0:
+                    break
+            else:
+                return 1 << 60                       # it could not be looked at: assume the worst
+            pids = top.stdout.decode().split()[1:]
             if not pids:
                 return 0
             r = podman("unshare", "/usr/bin/python3", "-I", "-c", code, str(self.files), *pids[:2000], timeout=30)

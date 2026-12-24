@@ -1189,6 +1189,19 @@ class Engine:
                     line = lines.readline(most + 1)
                     if not line or len(line) > most:
                         break
+                    if v.guest is not None and v.guest != "\0nobody":
+                        # A guest's big line is one long piece of text (a file for their folder). One that is big AND
+                        # full of structure costs a quarter of a second of the whole engine to take apart, and several
+                        # hundred megabytes: such a line ends the connection, and so does sending more than a
+                        # person's windows can need.
+                        now = time.monotonic()
+                        if now - getattr(v, "minute", 0) > 60:
+                            v.minute, v.sent = now, 0
+                        v.sent = getattr(v, "sent", 0) + len(line)
+                        if v.sent > 80_000_000 or (len(line) > 100_000
+                                                    and line.count(b",") + line.count(b"[") + line.count(b"{") > 200):
+                            v.send({"ev": "error", "text": "That was more than this connection takes. It has been closed."})
+                            break
                     if v.guest == "\0nobody":         # turned away: it is told why a few times, then the line is closed
                         v.strikes = getattr(v, "strikes", 0) + 1
                         if v.strikes > 4:

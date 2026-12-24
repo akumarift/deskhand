@@ -829,3 +829,25 @@ def test_the_same_call_over_and_over_is_said_and_then_ended(chat):
     assert len(tools) == 6 and "same call 3 times" in tools[2]["result"] and "never reached" not in json.dumps(items)
     assert any("kept making the same tool call" in json.dumps(i) for i in items[-2:])
     script(*[{"call": ["read_file", {"path": "a.txt"}]} for _ in range(8)])          # (the script left over is used up, harmlessly)
+
+
+def test_a_guest_cannot_keep_the_engine_busy_with_huge_structured_lines(chat):
+    QWEN = f"{URL}|qwen4-uncensored:latest"
+    chat.ask("model_options", id=QWEN, options={"guests": True})
+    chat.ask("invite_guest", name="zz-flood")
+    try:
+        g = Raw({"op": "guest", "name": "zz-flood"}); assert g.ask("hello", local=True).get("guest") == "zz-flood"
+        big = json.dumps({"op": "new_chat", "re": 99, "a": [[]] * 60000})              # 240 kB of brackets
+        g.link._w(big.encode() + b"\n")
+        t = time.time()
+        shut = False
+        while time.time() - t < 5 and not shut:
+            try:
+                e = g.news.get(timeout=0.5)
+                shut = e.get("ev") == "lost" or "more than this connection takes" in json.dumps(e)
+            except queue.Empty:
+                pass
+        assert shut
+        assert chat.ask("hello")["version"]                                            # the owner is served as before
+    finally:
+        chat.ask("remove_guest", name="zz-flood")
