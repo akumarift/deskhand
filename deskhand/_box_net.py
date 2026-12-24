@@ -49,5 +49,12 @@ def main():
 
 
 if __name__ == "__main__":
-    os.makedirs("/home/me", exist_ok=True)
+    import signal
+    # As the container's first process it inherits every program that outlives its command. Those are stopped by
+    # reap.py; this line lets the system clear them away, so that dead ones do not pile up against the process limit.
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        os.makedirs("/home/me", exist_ok=True)
+    except OSError:
+        pass
     main()

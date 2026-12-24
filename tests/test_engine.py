@@ -795,8 +795,9 @@ def test_the_model_reads_a_web_page_but_never_a_local_one(chat, monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     # the pieces themselves, with the stand-in server counted as a public site
     monkeypatch.setattr(web, "_allowed", lambda url: url)
-    text = web.read(f"http://127.0.0.1:{srv.server_port}/hours")
-    assert "Opening hours" in text and "Closed on Wednesday." in text and "IGNORE ME" not in text and "[More](http://127.0.0.1" in text
+    monkeypatch.setattr(web, "public", lambda host: ["127.0.0.1"])
+    text = web.read(f"http://shop.example:{srv.server_port}/hours")              # the name is never looked up again: the checked address is used
+    assert "Opening hours" in text and "Closed on Wednesday." in text and "IGNORE ME" not in text and "[More](http://shop.example" in text
     monkeypatch.undo()
     for bad in ("http://127.0.0.1/", "http://localhost/x", "http://192.168.1.1/", "http://100.101.222.91/", "file:///etc/passwd",
                 f"http://example.com:{srv.server_port}/", "https://user:pw@example.com/"):

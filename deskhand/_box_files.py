@@ -69,10 +69,14 @@ def main():
             # the folder it is in is followed to where it really is; the thing itself is not, so that deleting a
             # link deletes the link and not what it points at
             p = f.path(os.path.dirname(raw) or ".") / os.path.basename(raw)
-            if not os.path.basename(raw) or str(p) == HOME or not str(p).startswith(HOME + "/"):
-                raise ToolError("Only things inside your own folder can be deleted here.")
+            if os.path.basename(raw) in ("", ".", "..") or str(p) == HOME or not str(p).startswith(HOME + "/"):
+                raise ToolError("Only things inside your own folder can be deleted here, by their own name.")
             if p.is_dir() and not p.is_symlink():
-                shutil.rmtree(p)
+                def again(fn, path, exc):        # a folder locked against its own owner (chmod 000): opened, then deleted
+                    os.chmod(path if os.path.isdir(path) and not os.path.islink(path) else os.path.dirname(path), 0o700)
+                    fn(path)
+                os.chmod(p, 0o700)
+                shutil.rmtree(p, onerror=again)
             else:
                 p.unlink()
             out = {"result": "Deleted."}

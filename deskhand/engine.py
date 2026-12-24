@@ -1167,7 +1167,24 @@ class Engine:
                     op, rid = req.pop("op"), req.pop("re", None)
                     # Slow ones get their own thread so Stop is always heard.
                     if op in ("models", "find_gguf", "model_options", "forget_server", "send", "tidy_memory"):
-                        threading.Thread(target=self._do, args=(v, op, rid, req), daemon=True).start()
+                        # (no more than a few at a time for one connection: a flood of lines is not a flood of threads)
+                        if getattr(v, "slow", 0) >= (2 if v.guest is not None else 8):
+                            if rid is not None:
+                                v.send({"re": rid, "error": "Too many requests at once. Wait for the last ones to finish."})
+                            continue
+                        v.slow = getattr(v, "slow", 0) + 1
+
+                        def one(op=op, rid=rid, req=req):
+                            try:
+                                self._do(v, op, rid, req)
+                            finally:
+                                v.slow -= 1
+                        try:
+                            threading.Thread(target=one, daemon=True).start()
+                        except RuntimeError:         # the machine will not start another thread right now
+                            v.slow -= 1
+                            if rid is not None:
+                                v.send({"re": rid, "error": "This machine is too busy for that right now."})
                     else:
                         self._do(v, op, rid, req)
         except (OSError, ValueError, KeyError):
@@ -1181,20 +1198,30 @@ class Engine:
             v.send(None)
             conn.close()
 
+    @staticmethod
+    def _shut(v):
+        try:
+            v.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def _do(self, v, op, rid, req):
         fn = getattr(self, "op_" + op, None) if re.fullmatch(r"[a-z_]+", op) else None
         if op == "guest":
             # Said once by the guest bridge, before anything from the guest gets through. It cannot be taken
             # back, and a connection that tries it late or with a wrong name is shut out, not let in as owner.
             name = str(req.get("name"))
-            # one person, a handful of windows: not a hundred. Every open connection counts, said hello or not.
-            if sum(1 for w in list(self.all_conns) if w.guest == name) >= 4:
-                v.guest, v.known = "\0nobody", True
-                return
-            ok = not v.known and v.guest is None and self.side(name) is not None
-            off = not v.known and v.guest is None and (self.person(name) or {}).get("on") is False
-            # an account that is switched off keeps its name, so that it is told why nothing works; it still gets nothing
-            v.guest, v.known = (name if ok or off else "\0nobody"), True
+            # one person, a handful of windows: not a hundred. Every open connection counts, said hello or not;
+            # counted and entered in one go, and one too many is told so and closed, not kept waiting.
+            with self.lock:
+                crowded = sum(1 for w in list(self.all_conns) if w.guest == name) >= 4
+                ok = not crowded and not v.known and v.guest is None and self.side(name) is not None
+                off = not crowded and not v.known and v.guest is None and (self.person(name) or {}).get("on") is False
+                # an account that is switched off keeps its name, so that it is told why nothing works; it still gets nothing
+                v.guest, v.known = (name if ok or off else "\0nobody"), True
+            if crowded:
+                v.send({"ev": "error", "text": "This account has too many windows connected. Close one and try again."})
+                threading.Timer(0.5, lambda: self._shut(v)).start()
             return
         v.known = True
         if v.guest is not None:
@@ -1261,7 +1288,10 @@ class Engine:
                     return
                 continue
             conn.setblocking(True)
-            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+            try:
+                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+            except RuntimeError:                     # no thread to be had: this caller is turned away, the engine stays
+                conn.close()
 
 
 def dial(start=True) -> socket.socket:

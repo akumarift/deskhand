@@ -42,7 +42,7 @@ ENV DEBIAN_FRONTEND=noninteractive HOME=/home/me LANG=C.UTF-8 PIP_BREAK_SYSTEM_P
     PYTHONUSERBASE=/home/me/.local NPM_CONFIG_PREFIX=/home/me/.npm-global PATH=/home/me/.local/bin:/home/me/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python3-venv git curl wget \\
     ca-certificates build-essential nano less unzip zip jq nodejs npm procps file && rm -rf /var/lib/apt/lists/*
-COPY tools.py files.py net.py /usr/local/lib/dh/
+COPY tools.py files.py net.py reap.py /usr/local/lib/dh/
 RUN mkdir -p /home/me /run/dh && chown 1000:1000 /home/me
 USER 1000:1000
 WORKDIR /home/me
@@ -91,7 +91,7 @@ def _available() -> str:
 def _sources() -> dict:
     here = Path(__file__).parent
     return {"tools.py": (here / "tools.py").read_bytes(), "files.py": (here / "_box_files.py").read_bytes(),
-            "net.py": (here / "_box_net.py").read_bytes()}
+            "net.py": (here / "_box_net.py").read_bytes(), "reap.py": (here / "_box_reap.py").read_bytes()}
 
 
 def image() -> str:
@@ -519,9 +519,13 @@ class Box:
                 # No file this command (or anything it leaves running) writes can be larger than the room that is
                 # left: the system itself stops the write there, however fast the disk is.
                 cap = f"ulimit -f {max(1, room // 1024)}\n"
-                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", "exec 2>&1\n" + cap + command],
+                # ...and what the command leaves running is stopped when it ends (reap.py): nothing writes on after
+                # the space was counted, and nothing keeps deleted files open.
+                script = ("exec 2>&1\n" + cap + "(\n" + command + "\n)\n__dh=$?\n"
+                          + " ".join(PY) + " /usr/local/lib/dh/reap.py\nexit $__dh")
+                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", script],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-                end, note, recount = time.monotonic() + limit, "", 0.0
+                end, note, recount, forgiven = time.monotonic() + limit, "", 0.0, False
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
@@ -532,11 +536,13 @@ class Box:
                         # The machine's free space fell by more than this person has left. It may have been somebody
                         # else's writing: their folder is counted before anything is stopped.
                         got, recount = usage(self.files), time.monotonic() + 1
-                        if got is None or got[0] > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST:
+                        if got is None or got[0] > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST or forgiven:
+                            # (a second fall the folder does not explain: files that were deleted while still
+                            #  open take room that no count sees. The stop gives it back.)
                             over = True
                         else:
                             self._size = (time.monotonic(), *got)
-                            free0, room = free, self.room() + 100 * 1024 ** 2
+                            free0, room, forgiven = free, self.room() + 100 * 1024 ** 2, True
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
                                 if flood else "Stopped: it was filling more disk space than this account has."
@@ -639,6 +645,7 @@ class Box:
         except ValueError:
             if again and p.returncode in (125, 126, 127, 255) and said:   # full of processes: afresh, once
                 self.down()
+                self.up()
                 return self._tool(op, args, timeout, False, most, stopped)
             return {"error": "The file tools in the container did not answer: "
                              + (said or out).decode("utf-8", "replace").strip()[-200:]}
@@ -696,7 +703,8 @@ def sweep():
         if low or time.monotonic() - b.used > IDLE:
             b.used = 0.0
             b.down()
-        elif time.monotonic() - b._size[0] > (5 if time.monotonic() - b.wrote < 600 else 30) and b.full():
+        elif time.monotonic() - b._size[0] > (5 if time.monotonic() - b.wrote < 600 else 30) \
+                and (setattr(b, "_size", (0.0, b._size[1], b._size[2])) or b.full()):     # counted now, not from memory
             b.used = 0.0                         # (counted every five seconds for ten minutes after a command: a program
             b.down()                             #  it left running may still be writing.) Their next command says why.
 

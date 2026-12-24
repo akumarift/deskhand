@@ -6,9 +6,15 @@ questions. The screen is still there for pages that need clicking or a sign-in.
 Only public web addresses are fetched. A model can be talked into anything by a page it reads, and a fetch to
 127.0.0.1 or the home network from the owner's own machine would reach services nobody outside can: so the same
 check as for people's containers applies (box.public), on every hop of a redirect."""
+import codecs
 import html
+import http.client
 import re
+import socket
+import ssl
+import time
 import urllib.parse
+import zlib
 from html.parser import HTMLParser
 
 import requests
@@ -41,30 +47,83 @@ def _allowed(url: str) -> str:
     return url
 
 
-def get(url: str, timeout=15) -> tuple:
-    """(final address, content type, bytes). Redirects are followed by hand so that every hop is checked."""
+class _Pinned(http.client.HTTPSConnection):
+    """An https connection to ONE address that was checked, under the site's own name (so the certificate is still
+    checked against the name). The name is not looked up a second time: between two look-ups a name can change
+    what it points at, or point at a local address in a form the check did not see."""
+    def __init__(self, host, ip, port, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self._ip = ip
+
+    def connect(self):
+        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PinnedPlain(http.client.HTTPConnection):
+    def __init__(self, host, ip, port, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._ip = ip
+
+    def connect(self):
+        self.sock = socket.create_connection((self._ip, self.port), self.timeout)
+
+
+def _one(url: str, until: float, stopped) -> tuple:
+    """One request, no redirects followed: (status, headers, bytes read up to MOST)."""
+    _allowed(url)
+    u = urllib.parse.urlsplit(url)
+    ips = public(u.hostname)
+    if not ips:
+        raise WebError("That address is not on the open internet.")
+    port = u.port or (443 if u.scheme == "https" else 80)
+    c = (_Pinned if u.scheme == "https" else _PinnedPlain)(u.hostname, ips[0], port, 8)
+    try:
+        c.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
+                  headers={"User-Agent": AGENT, "Accept-Language": "en;q=0.9,*;q=0.5", "Accept-Encoding": "gzip, identity",
+                           "Accept": "text/html,text/plain;q=0.9,*/*;q=0.5", "Connection": "close"})
+        r = c.getresponse()
+        raw, unzip = b"", zlib.decompressobj(47) if (r.getheader("Content-Encoding") or "").lower() in ("gzip", "deflate") else None
+        data = b""
+        while len(data) <= MOST:
+            if time.monotonic() > until or stopped():      # the whole fetch has one deadline, however slowly it drips
+                raise WebError("Stopped." if stopped() else "The page took too long.")
+            chunk = r.read1(65536)
+            if not chunk:
+                break
+            data += unzip.decompress(chunk, MOST + 1 - len(data)) if unzip else chunk
+        return r.status, r, data[:MOST]
+    except (OSError, http.client.HTTPException, zlib.error, ssl.SSLError) as e:
+        raise WebError(f"The page could not be fetched ({type(e).__name__}).") from None
+    finally:
+        c.close()
+
+
+def get(url: str, timeout=25, stopped=lambda: False) -> tuple:
+    """(final address, content type, bytes, encoding). Redirects are followed by hand so that every hop is checked,
+    and each hop connects to the very address that was checked."""
     url = url.strip()
     if not re.match(r"^[a-z][a-z0-9+.-]*://", url, re.I):
         url = "https://" + url
-    for _ in range(6):
-        _allowed(url)
-        try:
-            r = requests.get(url, headers={"User-Agent": AGENT, "Accept-Language": "en;q=0.9,*;q=0.5"}, timeout=(6, timeout),
-                             allow_redirects=False, stream=True)
-        except requests.RequestException as e:
-            raise WebError(f"The page could not be fetched ({type(e).__name__}).") from None
-        with r:
-            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-                url = urllib.parse.urljoin(url, r.headers["Location"])
+    until = time.monotonic() + timeout
+    try:
+        for _ in range(6):
+            status, r, data = _one(url, until, stopped)
+            if status in (301, 302, 303, 307, 308) and r.getheader("Location"):
+                url = urllib.parse.urljoin(url, r.getheader("Location"))
                 continue
-            if r.status_code >= 400:
-                raise WebError(f"The site answered with error {r.status_code}.")
-            data = b""
-            for chunk in r.iter_content(65536):
-                data += chunk
-                if len(data) > MOST:
-                    break
-            return url, r.headers.get("Content-Type", ""), data, r.encoding or "utf-8"
+            if status >= 400:
+                raise WebError(f"The site answered with error {status}.")
+            kind = r.getheader("Content-Type") or ""
+            m = re.search(r"charset=([\w.:-]+)", kind, re.I)
+            enc = m.group(1) if m else "utf-8"
+            try:
+                codecs.lookup(enc)
+            except LookupError:
+                enc = "utf-8"
+            return url, kind, data, enc
+    except (ValueError, UnicodeError) as e:            # an address that cannot be taken apart
+        raise WebError(f"That is not an address that can be read ({type(e).__name__}).") from None
     raise WebError("Too many redirects.")
 
 
@@ -112,23 +171,24 @@ class _Text(HTMLParser):
 
 
 def as_text(data: bytes, encoding: str, base: str) -> tuple:
-    """(title, the page as plain text with its links written as [words](address))."""
+    """(title, the page as plain text with its links written as [words](address)). Bounded in what it takes and
+    in what it gives: a page made to be slow to take apart cannot hold the engine up."""
     p = _Text(base)
     try:
-        p.feed(data.decode(encoding or "utf-8", "replace"))
+        p.feed(data[:1_500_000].decode(encoding or "utf-8", "replace"))
     except Exception:
         pass
-    text = "".join(p.out)
-    text = re.sub(r"\[\s*\]\([^)]*\)", "", text)                 # links without words
+    text = "".join(p.out)[:600_000]
+    text = re.sub(r"\[[ \t\n]{0,40}\]\([^)\n]{0,2000}\)", "", text)       # links without words
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
     text = re.sub(r" ?\n ?", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return " ".join(p.title.split())[:200], text
+    return " ".join(p.title[:2000].split())[:200], text
 
 
-def read(url: str, part: int = 1) -> str:
+def read(url: str, part: int = 1, stopped=lambda: False) -> str:
     """One page as text for the model, a part at a time."""
-    final, kind, data, enc = get(url)
+    final, kind, data, enc = get(url, stopped=stopped)
     if "html" not in kind.lower() and not data[:200].lstrip().lower().startswith((b"<!doctype html", b"<html")):
         if kind.lower().startswith(("text/", "application/json", "application/xml")) or not kind:
             title, text = "", data.decode(enc or "utf-8", "replace")

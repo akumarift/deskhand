@@ -1,5 +1,14 @@
 # Changes
 
+## 0.11.6
+From a fourth independent review, of the last round of container fixes and of the new web reader:
+- The web reader connects to the very address it checked, under the site's name. It used to look the name up a second time, and a name can answer differently the second time or point at a local address in a form the check did not look at (a page was read from this machine that way in the review). One deadline now covers a whole fetch, Stop is heard during it, and a page built to be slow to take apart (5 seconds for 240 kB, with the whole engine waiting) takes a fraction of a second.
+- In a person's container, whatever a command leaves running is stopped when the command ends. Files deleted while still open took room that no count could see (1.5 GB on a 1 GB limit), and programs in the background wrote on after the count. To try a server: start it, use it and stop it in one command.
+- The folder of a person who has just run a command is now really counted every five seconds (it was every thirty).
+- A connection that is turned away is told why and closed at once, the count of a person's connections cannot be raced, and a flood of requests on one connection no longer starts a thread each.
+- "My files" and the delete tool can delete a folder its owner locked against themselves, and refuse `.` and `..` as a name.
+- Programs that were stopped inside a container are cleared away, so they do not pile up against its limit of processes.
+
 ## 0.11.5
 - Reading the web without a browser. The chat model has a `read_web` tool that fetches one public page as plain text, links included, long pages in parts. Tried with the test model: "what is the newest stable Python on python.org's downloads page" and "in which year was the first Raspberry Pi released, according to Wikipedia" were each answered correctly in 7 seconds; the same kind of look-up by mouse and keyboard in a browser took about two minutes in an earlier test. The screen remains for pages that need clicking or signing in.
   - Only public addresses on the web ports are fetched, checked on every redirect: this machine, the home network and private networks are refused, so a page cannot talk the model into reading a local service.
