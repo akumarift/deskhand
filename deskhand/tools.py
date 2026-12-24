@@ -46,6 +46,8 @@ TOOLS = {
              {"steps": {"type": "array", "items": {"type": "string"}, "description": "the steps, a few words each; 2 to 8"},
               "done": {"type": "integer", "description": "how many of the steps are finished, counted from the first"}},
              ["steps"]),
+    "delete_file": ("Delete one file or folder (with everything in it) from the person's own space.",
+                    _p(path=("string", "the file or folder to delete")), ["path"]),
     "make_image": ("Make a picture with the image model on this machine and show it in the chat. Write the prompt yourself "
                    "from what the person asked for: one paragraph of plain English that names the subject, where it is, the "
                    "light, the style (photo, painting, drawing...) and how it is framed; be concrete, and leave out "
@@ -165,6 +167,8 @@ def label(name, a) -> str:
         return f"Forget note {a.get('number', '')}"
     if name == "use_screen":
         return f"Use the screen: {a.get('task', '')}"
+    if name == "delete_file":
+        return f"Delete {a.get('path', '')}"
     if name == "make_image":
         return f"Make a picture ({a.get('shape') or 'wide'}): {a.get('prompt', '')}"
     if name == "plan":
@@ -251,15 +255,19 @@ class Files:
         import subprocess
         job = json.dumps({"pattern": pattern, "base": str(base), "root": str(self.root), "locked": [str(r) for r in self.locked_roots]})
         try:
-            r = subprocess.run([sys.executable, "-c", "from deskhand.tools import _search_main; _search_main()"], input=job.encode(),
-                               capture_output=True, timeout=20, cwd=str(Path(__file__).resolve().parent.parent))
+            # This very file, by its path, with a python that takes nothing from the folder it works in or from the
+            # user's own packages: in a person's container a planted "deskhand" package answered in its place.
+            code = ("import importlib.util as u, sys; s = u.spec_from_file_location('dh_tools', sys.argv[1]); "
+                    "m = u.module_from_spec(s); s.loader.exec_module(m); m._search_main()")
+            r = subprocess.run([sys.executable, "-I", "-c", code, str(Path(__file__).resolve())], input=job.encode(),
+                               capture_output=True, timeout=20, cwd="/")
         except subprocess.TimeoutExpired:
             raise ToolError("The search took longer than 20 seconds and was stopped. Use a simpler pattern or a "
                             "smaller folder.") from None
         except OSError:
-            return scan(pattern, base, self.root, self.locked_roots)
+            raise ToolError("The search could not be started.") from None
         if r.returncode != 0:
-            return scan(pattern, base, self.root, self.locked_roots)
+            raise ToolError("The search did not finish: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
         return r.stdout.decode("utf-8", "replace")
 
     def plan(self, name, a) -> tuple:

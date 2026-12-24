@@ -65,8 +65,11 @@ def main():
             out = {"name": target.name}
         elif op == "remove":                     # one file or folder of the person's, from their "My files" window
             import shutil
-            p = f.path(a["path"])
-            if str(p) == HOME or not str(p).startswith(HOME + "/"):
+            raw = str(a["path"]).rstrip("/")
+            # the folder it is in is followed to where it really is; the thing itself is not, so that deleting a
+            # link deletes the link and not what it points at
+            p = f.path(os.path.dirname(raw) or ".") / os.path.basename(raw)
+            if not os.path.basename(raw) or str(p) == HOME or not str(p).startswith(HOME + "/"):
                 raise ToolError("Only things inside your own folder can be deleted here.")
             if p.is_dir() and not p.is_symlink():
                 shutil.rmtree(p)

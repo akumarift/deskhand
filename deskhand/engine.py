@@ -586,6 +586,7 @@ class Engine:
         self.lib, self.lock = Library(self.cfg), threading.RLock()
         self.viewers, self.desktop = [], None
         self.asked = {}                                              # chat id -> when its question appeared
+        self.all_conns = set()                                       # every open connection, also those that never said hello
         self.jobs, self.states, self.screen_job = {}, {}, None      # by chat id; the one job that holds the screen
         self.adding, self.cancel_add, self.ticket, self.last_frame = False, threading.Event(), 0, None
         self.quiet_since, self.sides = time.monotonic(), {}
@@ -836,7 +837,7 @@ class Engine:
             b.gate.cut()                             # what is open now is closed, not only what comes next
         if g.get("on") is False:                      # shown the door now, not at their next message
             self.sides.pop(name, None)
-            for w in list(self.viewers):
+            for w in list(self.all_conns):
                 if w.guest == name:
                     try:
                         w.conn.shutdown(socket.SHUT_RDWR)
@@ -860,20 +861,20 @@ class Engine:
     def op_remove_guest(self, v, name, **_):
         guests.remove(name)
         gone = self.person(name)
-        if (side := self.sides.get(name)) is not None:
-            side.op_stop()                           # a chat in the middle of a tool call must not bring the container back
-        if gone is not None and not box.forget(name, self.tag(gone)):          # now, and checked: the files stay in their folder
-            note(f"The container of {name} could not be removed; it carries their invitation's mark and is never reused.")
+        # First they are off the list and out of the door, then the container goes: a request of theirs arriving in
+        # between would otherwise start a fresh one.
         self.cfg.guests = [g for g in self.cfg.guests if g["name"] != name]
         self.cfg.save()
         if side := self.sides.pop(name, None):
             side.op_stop()
-        for w in list(self.viewers):
+        for w in list(self.all_conns):
             if w.guest == name:                   # show them the door now, not at their next message
                 try:
                     w.conn.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+        if gone is not None and not box.forget(name, self.tag(gone)):          # now, and checked: the files stay in their folder
+            note(f"The container of {name} could not be removed; it carries their invitation's mark and is never reused.")
         return {"guests": self._people()}
 
     def op_models(self, v, fresh=False, **_):
@@ -1137,11 +1138,12 @@ class Engine:
     # ---- connections -------------------------------------------------------------------
     def serve_one(self, conn):
         v = Viewer(conn)
+        self.all_conns.add(v)
         try:
             if why := inside(conn):
                 note(f"Turned away {who(conn)}: {why}. Programs a model starts may not talk to the engine.")
                 return
-            with conn.makefile("r", encoding="utf-8") as lines:
+            with conn.makefile("rb") as lines:       # bytes: the limit below is then a limit on memory, not on characters
                 while True:
                     # A line without end would fill the memory: a guest gets room for a picture, the owner for more.
                     # (a guest's largest line is a file of 10 MB for their own folder, as base64)
@@ -1149,7 +1151,11 @@ class Engine:
                     line = lines.readline(most + 1)
                     if not line or len(line) > most:
                         break
-                    req = json.loads(line)
+                    if v.guest == "\0nobody":         # turned away: it is told why a few times, then the line is closed
+                        v.strikes = getattr(v, "strikes", 0) + 1
+                        if v.strikes > 4:
+                            break
+                    req = json.loads(line.decode("utf-8"))
                     if not isinstance(req, dict) or not isinstance(req.get("op"), str):
                         break                        # not ours: close the connection without fuss
                     op, rid = req.pop("op"), req.pop("re", None)
@@ -1161,6 +1167,7 @@ class Engine:
         except (OSError, ValueError, KeyError):
             pass
         finally:
+            self.all_conns.discard(v)
             if v in self.viewers:
                 self.viewers.remove(v)
             self.quiet_since = time.monotonic()
@@ -1174,7 +1181,8 @@ class Engine:
             # Said once by the guest bridge, before anything from the guest gets through. It cannot be taken
             # back, and a connection that tries it late or with a wrong name is shut out, not let in as owner.
             name = str(req.get("name"))
-            if sum(1 for w in list(self.viewers) if w.guest == name) >= 4:    # one person, a handful of windows: not a hundred
+            # one person, a handful of windows: not a hundred. Every open connection counts, said hello or not.
+            if sum(1 for w in list(self.all_conns) if w.guest == name) >= 4:
                 v.guest, v.known = "\0nobody", True
                 return
             ok = not v.known and v.guest is None and self.side(name) is not None

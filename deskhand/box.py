@@ -174,10 +174,11 @@ class Gate:
     def open(self):
         self.close()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.unlink(missing_ok=True)
+        self.path.unlink(missing_ok=True)        # a file left there by a gate that is gone
         s = socket.socket(socket.AF_UNIX)
         s.bind(str(self.path))
         os.chmod(self.path, 0o666)               # the container's users are other user ids as seen from outside
+        self.mine = os.stat(self.path).st_ino    # (a later gate at the same place is not ours to take away)
         s.listen(64)
         self.srv = s
         threading.Thread(target=self._accept, args=(s,), daemon=True).start()
@@ -189,7 +190,11 @@ class Gate:
                 s.close()
             except OSError:
                 pass
-        self.path.unlink(missing_ok=True)
+        try:
+            if os.stat(self.path).st_ino == getattr(self, "mine", None):
+                self.path.unlink()
+        except OSError:
+            pass
 
     def cut(self):
         """Close what is open now: the owner switched this person's internet off, or their account."""
@@ -358,6 +363,7 @@ class Box:
         self.limits = {**DEFAULTS, **{k: v for k, v in (limits or {}).items() if k in DEFAULTS and v}}
         self.gate = Gate(self.run_dir / "proxy.sock", internet)
         self.used, self._size = 0.0, (0.0, 0, 0)
+        self.wrote = 0.0                         # when a command last ended: a while after it, the folder is counted often
         self.retired = False                     # switched off or removed: this object starts nothing any more
         self.tools = threading.Semaphore(2)      # file requests of this person at the same moment
 
@@ -401,6 +407,11 @@ class Box:
                 # An ordinary user inside, with no special rights at all: outside it is a user id that owns nothing
                 # but this person's folder (not the owner's own id, which root in the container would be).
                 "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                # A range of user ids of its own for each container: the limits the kernel keeps per user (file
+                # watches, for one) are then per person, and no two people's files share an owner on the machine.
+                "--userns", "auto:size=2000",
+                # Nothing a container prints is kept by the machine's log (it was, uncounted, in the owner's journal).
+                "--log-driver", "none",
                 # The system inside cannot be written to. What a person keeps is in their folder, where it is counted;
                 # scratch space is memory, inside their memory limit.
                 "--read-only", "--read-only-tmpfs=false", "--no-hosts",
@@ -409,6 +420,10 @@ class Box:
                 "-v", f"{self.files}:{HOME}:rw,U,nosuid,nodev", "-v", f"{self.run_dir}:/run/dh:ro",
                 "--label", "deskhand=box", image(), timeout=180)
             if r.returncode:
+                if not image_ready():                # the image is gone (cleared away): it is made again
+                    _building.update(state="", image="")
+                    build()
+                    raise BoxError("The computers for people are being set up again on this machine. Try again shortly.")
                 raise BoxError("The container could not be started: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
         elif status != "running":
             r = podman("start", self.id, timeout=60)
@@ -486,8 +501,11 @@ class Box:
 
     def _run(self, command: str, stopped, limit: float) -> tuple:
         self.up()
-        self.size()                              # (a full space does not stop a command: deleting is a command too.
-        waited = time.monotonic()                #  What stops is one that takes more than is left.)
+        if why := self.full():
+            # Nothing that can write runs while the space is full: a command got half a gigabyte further each time
+            # it was tried. Deleting has a way of its own (the delete_file tool, "My files").
+            return "Not run: " + why.replace("Delete something first.", "Delete something first, with delete_file."), ""
+        waited = time.monotonic()
         while not _turn.acquire(timeout=0.2):
             if stopped():
                 return "Stopped by the user.", ""
@@ -497,16 +515,28 @@ class Box:
             env = [x for k, v in PROXY.items() for x in ("-e", f"{k}={v}")]
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 # what the command writes, errors included, goes to `out`; `err` gets only what podman itself says
-                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", "exec 2>&1\n" + command],
-                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-                end, note = time.monotonic() + limit, ""
                 free0, room = free_space(self.dir), self.room() + 100 * 1024 ** 2
+                # No file this command (or anything it leaves running) writes can be larger than the room that is
+                # left: the system itself stops the write there, however fast the disk is.
+                cap = f"ulimit -f {max(1, room // 1024)}\n"
+                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", "exec 2>&1\n" + cap + command],
+                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+                end, note, recount = time.monotonic() + limit, "", 0.0
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
                     # more than this person's room, or the machine below its reserve, is stopped within moments.
                     free = free_space(self.dir)
-                    over = free0 - free > room or free < RESERVE
+                    over = free < RESERVE
+                    if free0 - free > room and time.monotonic() > recount:
+                        # The machine's free space fell by more than this person has left. It may have been somebody
+                        # else's writing: their folder is counted before anything is stopped.
+                        got, recount = usage(self.files), time.monotonic() + 1
+                        if got is None or got[0] > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST:
+                            over = True
+                        else:
+                            self._size = (time.monotonic(), *got)
+                            free0, room = free, self.room() + 100 * 1024 ** 2
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
                                 if flood else "Stopped: it was filling more disk space than this account has."
@@ -525,8 +555,13 @@ class Box:
                 text = out.read().decode("utf-8", "replace").strip()
                 err.seek(0)
                 said = err.read(2000).decode("utf-8", "replace").strip()
-            self.used = time.monotonic()
+            self.used = self.wrote = time.monotonic()
             self._size = (0.0, self._size[1], self._size[2])   # count again next time: the command may have written a lot
+            if not note and self.full():
+                # Over the limit when the command is done: whatever it left running inside is stopped with the
+                # container (a writer in the background would go on). The next command starts it again.
+                self.down()
+                note = f"Exit code {p.returncode}. Your space here is now full: what was still running has been stopped."
             if not note and said and p.returncode in (125, 126, 127, 255) and not text:
                 return "", said                  # podman could not run it at all
             return f"{note or f'Exit code {p.returncode}.'}\n{text or '(no output)'}", ""
@@ -547,8 +582,9 @@ class Box:
 
     def _tool(self, op, args, timeout, again, most, stopped) -> dict:
         try:
-            p = subprocess.Popen(["podman", "exec", "-i", "-w", "/", "-e", "PATH=/usr/bin:/bin", self.id, *PY,
-                                  "/usr/local/lib/dh/files.py"],
+            # `timeout` inside as well: when the wait out here is over, the helper in there ends too
+            p = subprocess.Popen(["podman", "exec", "-i", "-w", "/", "-e", "PATH=/usr/bin:/bin", self.id,
+                                  "/usr/bin/timeout", "-k", "2", str(int(timeout) + 2), *PY, "/usr/local/lib/dh/files.py"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             return {"error": f"The container could not be reached ({type(e).__name__})."}
@@ -660,9 +696,9 @@ def sweep():
         if low or time.monotonic() - b.used > IDLE:
             b.used = 0.0
             b.down()
-        elif time.monotonic() - b._size[0] > 20 and b.full():
-            b.used = 0.0
-            b.down()                             # their next command says why
+        elif time.monotonic() - b._size[0] > (5 if time.monotonic() - b.wrote < 600 else 30) and b.full():
+            b.used = 0.0                         # (counted every five seconds for ten minutes after a command: a program
+            b.down()                             #  it left running may still be writing.) Their next command says why.
 
 
 def keep_sweeping():

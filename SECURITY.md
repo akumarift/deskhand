@@ -19,7 +19,7 @@ Deskhand lets a language model act on a computer, so read this before you rely o
 ## What it cannot do
 
 - A container is as strong as the Linux kernel and Podman. A flaw in either is a way out, to a user id that is not yours but is on your machine.
-- A container's disk limit is a stop after the fact, not a wall: Deskhand watches the machine's free space while a command runs and stops one that takes more than the person has left, which on a fast disk can be some hundreds of megabytes too late. The machine always keeps 20 GB free.
+- A container's disk limit is kept by three things together, not by a wall around the folder: no single file can grow past the room that is left, the folder is counted while and after a command runs, and nothing that can write runs while it is full. Expect a person to be able to go about a tenth over their limit, not more. The machine always keeps 20 GB free.
 - With internet switched on, what a person (or a model working for them) does on the web comes from your connection. The filter knows private addresses; it does not know your router's public address.
 
 - A model with "Never ask", or one that uses the mouse and keyboard, acts with your user's rights. Rules in its instructions are not a wall: a misled model can do damage. Watch it, and keep backups the machine cannot reach.

@@ -1,5 +1,16 @@
 # Changes
 
+## 0.11.4
+From a third independent review of the containers. Nothing inside reached the owner's files or a local address this time either; these were found and are fixed:
+- The disk limit, again: programs left running in the background kept writing between checks (2 GB on a 1 GB limit in four tries). Now no file a command writes can be larger than the room that is left (the system itself stops the write), a command that ends over the limit takes its container down with whatever it left running, and while the space is full nothing that can write runs: deleting has a tool of its own, and "My files". The same attempts now end at 1.1 GB on a 1 GB limit.
+- A container could write into the machine's own log, uncounted. Containers keep no log now.
+- Each container has a range of user ids of its own on the machine, so the limits the system keeps per user are per person, and no two people's files share an owner.
+- The cap of four connections per person is real (it counted only connections that had introduced themselves), a refused connection is told why and closed, and the size of a line is counted in bytes.
+- Somebody else's writing on the same disk no longer stops a person's quiet command: their folder is counted before anything is stopped.
+- Removing a person takes them off the list and closes their windows before their container goes, so that a late request cannot bring it back.
+- The search tool inside a container can no longer be answered by a program planted in the person's folder, and a tool call that runs out of time ends inside as well.
+- Deleting a link in "My files" deletes the link, not what it points at.
+
 ## 0.11.3
 - Working in a person's container is as fast as working outside one. Every tool call asked Podman whether it was installed (more than half a second each time), and a file write took four calls into the container; the answer is now remembered and a write is one call. Measured with the fifteen coding jobs done for a pretend guest inside a container, twice each: 30 of 30 passed at 13.7 s a job before, 30 of 30 at 5.9 s now (the same jobs outside a container: 5.8 s).
 - "My files" can delete a file or folder (it asks first).
