@@ -1,5 +1,9 @@
 # Changes
 
+## 0.11.20
+- The last open finding of the reviews is closed: this machine's own address on the open internet, and its router's, are no longer "the internet" for a person's container or for the model's web reading. Such an address passes every test for a public one and still leads home: to the router's settings page, to a forwarded port, to services of this machine. Deskhand learns it by local means only (Tailscale's own service if installed, a question to the router, the machine's network cards) and refuses it. If yours is not found that way, write it down: `"own_addresses": ["203.0.113.5", "myhome.example.org"]` in `engine.json`.
+- A person's commands take their turn in the order they were asked. Before, a chat running one command after another could keep a second chat of the same person waiting until it gave up.
+
 ## 0.11.19
 From a seventeenth independent review, which checked that the rewrites of the last days broke nothing besides the disk limit. Isolation, the internet filter (every local address refused, Tailscale and Docker addresses included), memory, processes, what a command leaves running, the file tools and what a guest's connection may ask for all held. One thing had got worse:
 - A file request that met a person's container while their command was being stopped could end their next command. A container is no longer made afresh under a running command, and a start that meets a stop is tried once more. (25 of 25 now, 8 of 10 before.)

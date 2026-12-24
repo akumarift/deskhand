@@ -204,6 +204,119 @@ def build(wait=False) -> str:
 
 
 # ---- the way out to the internet -----------------------------------------------------------------------
+_own = {"at": 0.0, "set": frozenset(), "busy": threading.Lock()}
+OWN_EVERY = 600
+
+
+def _own_tailscale(out: set) -> None:
+    """Tailscale's local service knows how this machine is seen from outside. Nothing leaves the machine for it."""
+    exe = shutil.which("tailscale")
+    if not exe:
+        return
+    try:
+        r = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=3)
+        for a in (json.loads(r.stdout).get("Self") or {}).get("Addrs") or []:
+            out.add(a.rsplit(":", 1)[0].strip("[]"))
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        pass
+
+
+def _own_router(out: set) -> None:
+    """Ask the router for its outside address (NAT-PMP: one small packet to the gateway; many home routers answer)."""
+    try:
+        gate = ""
+        for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+            f = line.split()
+            if len(f) > 2 and f[1] == "00000000":
+                gate = socket.inet_ntoa(bytes.fromhex(f[2])[::-1])
+                break
+        if not gate:
+            return
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(1.0)
+            s.sendto(b"\0\0", (gate, 5351))
+            r, frm = s.recvfrom(64)
+            if frm[0] == gate and len(r) >= 12 and r[1] == 128 and r[2:4] == b"\0\0":
+                out.add(socket.inet_ntoa(r[8:12]))
+    except (OSError, ValueError):
+        pass
+
+
+def _own_cards(out: set) -> None:
+    """Addresses on this machine's own network cards: on a server with a public address, that address is this machine."""
+    try:
+        r = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=3)
+        for card in json.loads(r.stdout):
+            for a in card.get("addr_info") or []:
+                out.add(a.get("local") or "")
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError, TypeError):
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))            # sends nothing: only asks which address would be used
+            out.add(s.getsockname()[0])
+    except OSError:
+        pass
+
+
+def _own_listed(out: set) -> None:
+    """What the owner wrote down: "own_addresses" in engine.json, addresses or names (a dynamic-DNS name, say)."""
+    try:
+        listed = json.loads((data_dir() / "engine.json").read_text("utf-8")).get("own_addresses") or []
+    except (OSError, ValueError, AttributeError):
+        return
+    for item in listed if isinstance(listed, list) else []:
+        if not isinstance(item, str) or not item.strip():
+            continue
+        try:
+            for info in socket.getaddrinfo(item.strip(), None, family=socket.AF_INET, type=socket.SOCK_STREAM):
+                out.add(info[4][0])
+        except (OSError, UnicodeError):
+            pass
+
+
+def _own_look() -> None:
+    found = [set(), set(), set(), set()]
+    ways = [threading.Thread(target=f, args=(found[i],), daemon=True)
+            for i, f in enumerate((_own_tailscale, _own_router, _own_cards, _own_listed))]
+    for t in ways:
+        t.start()
+    end = time.monotonic() + 4
+    for t in ways:
+        t.join(max(0.0, end - time.monotonic()))
+    got = set()
+    for one in found:
+        for a in list(one):
+            try:
+                ip = ipaddress.ip_address(a)
+            except ValueError:
+                continue
+            if ip.version == 4 and ip.is_global:
+                got.add(str(ip))
+    # An address seen once stays refused for this run: a way of asking that fails now and then must not open it again.
+    _own["set"] = frozenset(_own["set"] | got)
+    _own["at"] = time.monotonic()
+
+
+def own() -> frozenset:
+    """This machine's and its router's own addresses on the open internet. They pass every "is it public" test and
+    still lead home: to the router's settings page, to a forwarded port, to this machine's own services. Looked up
+    by local means only, the first time in line (a few seconds at most), afterwards in the background."""
+    if not _own["at"]:
+        with _own["busy"]:
+            if not _own["at"]:
+                _own_look()
+    elif time.monotonic() - _own["at"] > OWN_EVERY and _own["busy"].acquire(blocking=False):
+        def again():
+            try:
+                _own_look()
+            finally:
+                _own["busy"].release()
+        _own["at"] = time.monotonic()
+        threading.Thread(target=again, daemon=True).start()
+    return _own["set"]
+
+
 def public(host: str) -> list:
     """The addresses of this name that are on the open internet. Empty if any of them is not: a name that
     answers with a private address among its public ones is refused whole. IPv4 only: the special forms of IPv6
@@ -216,10 +329,46 @@ def public(host: str) -> list:
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
         # is_global is False for private, loopback, link-local, shared (100.64/10: Tailscale), multicast, reserved
-        if not ip.is_global or ip.is_multicast:
+        if not ip.is_global or ip.is_multicast or str(ip) in own():
             return []
         out.append(str(ip))
     return out
+
+
+class Line:
+    """A lock that is handed on in the order people asked for it. With a plain lock a chat that runs one command
+    after another could keep taking it, and a second chat of the same person waited its five minutes for nothing."""
+
+    def __init__(self):
+        self.c = threading.Condition()
+        self.q = []
+        self.held = False
+
+    def acquire(self, blocking=True, stopped=lambda: False, limit=300.0) -> bool:
+        with self.c:
+            if not blocking:
+                if self.held or self.q:
+                    return False
+                self.held = True
+                return True
+            me = object()
+            self.q.append(me)
+            end = time.monotonic() + limit
+            try:
+                while self.held or self.q[0] is not me:
+                    if stopped() or time.monotonic() > end:
+                        return False
+                    self.c.wait(0.2)
+                self.held = True
+                return True
+            finally:
+                self.q.remove(me)
+                self.c.notify_all()
+
+    def release(self) -> None:
+        with self.c:
+            self.held = False
+            self.c.notify_all()
 
 
 class Gate:
@@ -425,7 +574,7 @@ class Box:
         self.retired = False                     # switched off or removed: this object starts nothing any more
         self.tools = threading.Semaphore(2)      # file requests of this person at the same moment
         self.still = threading.Lock()            # held from holding the container still until it is let go or ended
-        self.one = threading.Lock()              # one command at a time for a person
+        self.one = Line()                        # one command at a time for a person, in the order asked
         self.thawed = False
 
     # -- life
@@ -650,12 +799,10 @@ class Box:
         # One command at a time for a person; a second one (from another chat of theirs) waits its turn. Two at once
         # ended each other (what a command leaves running is killed when it is done, and that was everything in
         # the container), and the second could start on the first one's room: 2 GB in a 1 GB folder.
-        waited = time.monotonic()
-        while not self.one.acquire(timeout=0.2):
+        if not self.one.acquire(stopped=stopped, limit=300):
             if stopped():
                 return "Stopped by the user.", ""
-            if time.monotonic() - waited > 300:
-                return "Not run: another command of yours has been running here for five minutes. Try again when it is done.", ""
+            return "Not run: other commands of yours have been running here for five minutes. Try again when they are done.", ""
         try:
             return self._run1(command, stopped, limit)
         finally:

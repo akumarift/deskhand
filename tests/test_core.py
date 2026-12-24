@@ -1457,3 +1457,43 @@ def test_the_gate_lets_the_web_out_and_nothing_local(tmp_path, monkeypatch):
     time.sleep(0.5)
     assert "200 OK" in ask(f"GET http://good.example:{port}/x HTTP/1.1")
     g.close(); web.close()
+
+
+def test_this_machines_own_public_address_is_not_the_open_internet(tmp_path, monkeypatch):
+    import json, socket
+    from deskhand import box
+    monkeypatch.setenv("DESKHAND_HOME", str(tmp_path))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", (
+        {"home.dyn.example": "203.0.114.9", "other.example": "93.184.216.34"}.get(host, host), 0))])
+    monkeypatch.setattr(box, "_own_tailscale", lambda out: out.update({"198.51.101.7", "100.101.222.91", "fd7a::1", "junk"}))
+    monkeypatch.setattr(box, "_own_router", lambda out: out.add("198.51.101.8"))
+    monkeypatch.setattr(box, "_own_cards", lambda out: out.update({"192.168.20.225", "8.8.4.4"}))
+    (box.data_dir() / "engine.json").write_text(json.dumps({"own_addresses": ["home.dyn.example", 5, ""]}))
+    monkeypatch.setattr(box, "_own", {"at": 0.0, "set": frozenset(), "busy": box.threading.Lock()})
+    assert box.own() == {"198.51.101.7", "198.51.101.8", "8.8.4.4", "203.0.114.9"}      # public ones only
+    for mine in ("198.51.101.7", "198.51.101.8", "8.8.4.4", "home.dyn.example"):
+        assert box.public(mine) == [], mine
+    assert box.public("other.example") == ["93.184.216.34"]
+    # a way of asking that fails later does not open the address again
+    monkeypatch.setattr(box, "_own_router", lambda out: None)
+    box._own_look()
+    assert "198.51.101.8" in box.own()
+
+
+def test_a_persons_commands_take_turns_in_the_order_asked():
+    import threading, time
+    from deskhand import box
+    line, order = box.Line(), []
+    assert line.acquire() and not line.acquire(blocking=False)
+    def want(n):
+        if line.acquire(limit=5):
+            order.append(n); time.sleep(0.02); line.release()
+    ts = []
+    for n in range(6):
+        t = threading.Thread(target=want, args=(n,)); t.start(); ts.append(t); time.sleep(0.03)
+    assert not line.acquire(stopped=lambda: True) and not line.acquire(limit=0.05)      # stop and time limit
+    line.release()
+    for t in ts:
+        t.join(5)
+    assert order == list(range(6))
+    assert line.acquire(blocking=False) and not line.q
