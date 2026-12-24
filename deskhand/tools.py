@@ -147,7 +147,7 @@ def check(name, args) -> dict:
         elif spec["type"] == "integer":
             try:
                 v = int(v)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise ToolError(f'"{k}" must be a number.') from None
         elif not isinstance(v, str):
             v = json.dumps(v, ensure_ascii=False, indent=2)
@@ -159,6 +159,10 @@ def check(name, args) -> dict:
 
 
 def label(name, a) -> str:
+    return _label(name, a)[:2000]                 # what is stored and shown of a call, however long its arguments
+
+
+def _label(name, a) -> str:
     verb = {"list_files": "List", "read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
     if name in verb:
         return f"{verb[name]} {a.get('path', '')}"
@@ -295,7 +299,14 @@ class Files:
             new = old.replace(a["old_text"], a["new_text"], 1)
         else:
             new = a["content"]
-        diff = list(difflib.unified_diff((old or "").splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+        a_lines, b_lines = (old or "").splitlines(), new.splitlines()
+        both = len(a_lines) + len(b_lines)
+        if both > 20000 or len(old or "") + len(new) > 1_500_000 or (both > 600 and len(set(a_lines) | set(b_lines)) < both / 4):
+            # Comparing line by line can take time that grows with the square of the size when lines repeat (43 s for
+            # an 85 kB file of repeating lines), during which nothing else moves and Stop is not heard: very large
+            # files, and files that mostly repeat themselves, get a count instead.
+            return f, new, f"(Too large to show line by line: {len(a_lines)} lines before, {len(b_lines)} after.)"
+        diff = list(difflib.unified_diff(a_lines, b_lines, lineterm="", n=2))[2:]
         # at most 400 lines, 300 characters each, 60,000 in all: one small change to a file that is one long line
         # made a diff of megabytes, which then sat in the chat
         shown = "\n".join(line if len(line) <= 300 else line[:300] + "…" for line in diff[:400])

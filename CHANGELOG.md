@@ -1,5 +1,13 @@
 # Changes
 
+## 0.11.12
+From a tenth independent review, of the engine and invitation side this time. It found nothing serious: no way for a person to read or change the owner's or another person's data, to get a shell from their key, or to bring the engine down. Seven lesser things:
+- For people who accept invitations: a window that connected by an invitation is a guest there whatever that machine says. A dishonest inviter's machine could have claimed the window was its owner's, which shows the switch that lends it the invited person's own screen. A pasted invitation also no longer takes the place of a saved machine of the same name.
+- Showing a change line by line is skipped for very large files and for files that mostly repeat themselves (43 seconds for an 85 kB file of repeating lines, with everything else waiting).
+- A person's connection is closed after 300 requests in ten seconds; the list of models for guests is looked up at most twice a minute; a person's chats are read from disk without holding up the owner; a line nested a hundred thousand deep ends its connection quietly.
+- A key file that is a link to a file kept elsewhere is written where it really is.
+- Small ones: a number too large to be one is refused politely, the stored description of a tool call is at most 2,000 characters, six 10 MB files in a minute no longer trip the limit, and a guest who sends a picture is told that pictures are not taken.
+
 ## 0.11.11
 From a ninth independent review (cut short part-way through its disk tests; what it did not reach goes to the next):
 - A person could slow the whole engine by sending very large lines full of structure: each took a quarter of a second of the engine to take apart, and a few connections doing nothing else made a request of the owner's take many seconds. A person's connection that sends such a line, or more than 80 MB in a minute, is now closed. (A file for their folder is one long piece of text and passes.)

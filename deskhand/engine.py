@@ -454,7 +454,9 @@ class GuestSide:
             self.tell({"ev": "chats", "chats": self.chats.list()})
 
     def _models(self, look=False):
-        if look or not self.e.lib.models:
+        # looked up afresh at most twice a minute for all guests together: each look asks every model server
+        if (look and time.monotonic() - getattr(self.e, "_guest_look", 0) > 30) or not self.e.lib.models:
+            self.e._guest_look = time.monotonic()
             self.e.lib.refresh()
         return [m for m in self.e.lib.models.values() if m.guests and m.kind != "claude"]   # never the owner's Claude login
 
@@ -542,8 +544,10 @@ class GuestSide:
                 self.chats.save(c)
         self.tell({"ev": "chat", "chat": {k: c[k] for k in c if k != "items"}})
 
-    def op_send(self, v, id, text, kind="chat", **_):
+    def op_send(self, v, id, text, kind="chat", picture=None, **_):
         c, text = self._chat(id), str(text).strip()
+        if picture:
+            raise ModelError("Pictures cannot be sent to the models from a guest account.")
         if kind != "chat":
             raise ModelError("Guests can chat, but not use the screen of this machine.")
         if not text:
@@ -646,7 +650,8 @@ class Engine:
         if g is None or g.get("on") is False:
             return None
         if name not in self.sides:
-            self.sides[name] = GuestSide(self, name)
+            made = GuestSide(self, name)             # (reads their chats from disk)
+            self.sides.setdefault(name, made)
         return self.sides[name]
 
     def tell_and_wait(self, msg, limit=1.5):
@@ -1198,7 +1203,13 @@ class Engine:
                         if now - getattr(v, "minute", 0) > 60:
                             v.minute, v.sent = now, 0
                         v.sent = getattr(v, "sent", 0) + len(line)
-                        if v.sent > 80_000_000 or (len(line) > 100_000
+                        v.lines = getattr(v, "lines", 0) + 1 if now - getattr(v, "second", 0) < 10 else 1
+                        if v.lines == 1:
+                            v.second = now
+                        if v.lines > 300:            # thirty requests a second, kept up for ten seconds: not a person
+                            v.send({"ev": "error", "text": "Too many requests. The connection has been closed."})
+                            break
+                        if v.sent > 130_000_000 or (len(line) > 100_000
                                                     and line.count(b",") + line.count(b"[") + line.count(b"{") > 200):
                             v.send({"ev": "error", "text": "That was more than this connection takes. It has been closed."})
                             break
@@ -1232,8 +1243,8 @@ class Engine:
                                 v.send({"re": rid, "error": "This machine is too busy for that right now."})
                     else:
                         self._do(v, op, rid, req)
-        except (OSError, ValueError, KeyError):
-            pass
+        except (OSError, ValueError, KeyError, RecursionError):
+            pass                                     # (a line nested a hundred thousand deep ends its connection, quietly)
         finally:
             self.all_conns.discard(v)
             if v in self.viewers:
@@ -1258,9 +1269,10 @@ class Engine:
             name = str(req.get("name"))
             # one person, a handful of windows: not a hundred. Every open connection counts, said hello or not;
             # counted and entered in one go, and one too many is told so and closed, not kept waiting.
+            there = self.side(name) is not None      # outside the lock: it may read a person's chats from disk
             with self.lock:
                 crowded = sum(1 for w in list(self.all_conns) if w.guest == name) >= 4
-                ok = not crowded and not v.known and v.guest is None and self.side(name) is not None
+                ok = not crowded and not v.known and v.guest is None and there
                 off = not crowded and not v.known and v.guest is None and (self.person(name) or {}).get("on") is False
                 # an account that is switched off keeps its name, so that it is told why nothing works; it still gets nothing
                 v.guest, v.known = (name if ok or off else "\0nobody"), True

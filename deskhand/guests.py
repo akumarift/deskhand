@@ -39,6 +39,8 @@ def _lines() -> list:
 
 def _write(lines) -> None:
     f = keys_file()
+    if f.is_symlink():                              # a key file kept elsewhere and linked here: that file is written, the link stays
+        f = f.resolve()
     f.parent.mkdir(mode=0o700, exist_ok=True)
     backup = f.with_name("authorized_keys.before-deskhand")
     if f.exists() and not backup.exists() and MARK not in f.read_text("utf-8", "replace"):

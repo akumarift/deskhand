@@ -320,7 +320,13 @@ class Main(QWidget):
     def _add_machine(self):
         d = MachineDialog(self)
         if d.exec():
-            self.cfg.machines = [m for m in self.cfg.machines if m["name"] != d.value["name"]] + [d.value]
+            taken = {m["name"] for m in self.cfg.machines}
+            if d.value["name"] in taken:             # never in place of a machine that is saved: a pasted invitation
+                base, n = d.value["name"], 2         # with the name of your own machine would otherwise take its place
+                while f"{base} ({n})" in taken:
+                    n += 1
+                d.value["name"] = f"{base} ({n})"
+            self.cfg.machines = self.cfg.machines + [d.value]
             self.where = d.value["name"]
             self.cfg.save()
             self._fill_machines()
@@ -482,6 +488,11 @@ class Main(QWidget):
         self.me = r.get("me", "")
         QTimer.singleShot(20000, lambda: setattr(self, "retries", 0) if self.link else None)   # it held: start counting anew
         self.settings, self.guest = r["settings"], r.get("guest", "")
+        invited = next((m for m in self.cfg.machines if m["name"] == self.where and m.get("invite")), None)
+        if invited and not self.guest:
+            # Connected by an invitation, this window is a guest there, whatever that machine says. One that claimed
+            # otherwise would be shown as the owner's own, with the switch that lends it this computer's screen.
+            self.guest = str((invited.get("invite") or {}).get("name") or "guest") if isinstance(invited.get("invite"), dict) else "guest"
         self.has_box = bool(r.get("box"))
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
         self.states = {s["chat"]: s for s in r.get("states", []) if s["name"] != "idle"}
