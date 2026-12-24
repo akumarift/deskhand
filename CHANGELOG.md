@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.19
+From a seventeenth independent review, which checked that the rewrites of the last days broke nothing besides the disk limit. Isolation, the internet filter (every local address refused, Tailscale and Docker addresses included), memory, processes, what a command leaves running, the file tools and what a guest's connection may ask for all held. One thing had got worse:
+- A file request that met a person's container while their command was being stopped could end their next command. A container is no longer made afresh under a running command, and a start that meets a stop is tried once more. (25 of 25 now, 8 of 10 before.)
+- Writing a file from something that is not text leaves no temporary file behind.
+
 ## 0.11.18
 - A sixteenth independent review of 0.11.17 found no new way round the disk limit (worst case 1.25 GB in a 1 GB folder), no innocent command stopped while a person has room, and the processor limit exact. No change to the containers.
 - Deleting a file in "My files" that is already gone says so in plain words.

@@ -497,6 +497,9 @@ class Box:
                 raise BoxError("The container could not be started: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
         elif status != "running":
             r = podman("start", self.id, timeout=60)
+            if r.returncode:                         # (met while it was still being stopped: once more, a moment later)
+                time.sleep(0.7)
+                r = podman("start", self.id, timeout=60)
             if r.returncode:
                 raise BoxError("The container could not be started: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
         self.used = time.monotonic()
@@ -631,7 +634,13 @@ class Box:
         if said:
             # podman itself could not start it (its own words, which a command cannot fake: the command's output
             # is kept apart): the container is full of processes or has fallen over. Afresh, once; the files stay.
-            self.down()
+            if self.one.acquire(blocking=False):     # (not under another command of theirs that has started meanwhile)
+                try:
+                    self.down()
+                finally:
+                    self.one.release()
+            else:
+                time.sleep(0.5)
             out, said = self._run(command, stopped, limit)
             if said:
                 return "Not run: the container could not take the command (" + said[:200] + ")."
@@ -946,7 +955,16 @@ class Box:
                         pass
                     time.sleep(0.03)
                     return self._tool(op, args, timeout, again, most, stopped, waits - 1)
-                self.down()
+                # Made afresh only when no command of theirs is running: stopping it here ended a command that had
+                # just started (a file request that met the container while the command before it was being
+                # stopped). Otherwise a moment's wait, and again.
+                if self.one.acquire(blocking=False):
+                    try:
+                        self.down()
+                    finally:
+                        self.one.release()
+                else:
+                    time.sleep(0.5)
                 self.up()
                 return self._tool(op, args, timeout, False, most, stopped)
             return {"error": "The file tools in the container did not answer: "

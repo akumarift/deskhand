@@ -332,6 +332,12 @@ class Files:
                 pass
             with open(f, "w", encoding="utf-8", newline="") as h:
                 h.write(new)
+        except BaseException:                        # (text that is no text, say): nothing is left lying beside the file
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
 
 
 def scan(pattern, base, root, locked) -> str:
