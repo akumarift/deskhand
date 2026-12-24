@@ -1,5 +1,9 @@
 # Changes
 
+## 0.11.18
+- A sixteenth independent review of 0.11.17 found no new way round the disk limit (worst case 1.25 GB in a 1 GB folder), no innocent command stopped while a person has room, and the processor limit exact. No change to the containers.
+- Deleting a file in "My files" that is already gone says so in plain words.
+
 ## 0.11.17
 From a fifteenth independent review, which tried once more to break the disk limit and to make the newest checks stop innocent work. It found no new way round and no wrongful stop in about 200 trials; its worst case was 1.3 GB in a 1 GB folder, from many writers at once. Looking into that turned up something larger:
 - Many writers under a processor limit write in bursts (a tenth of a second's share spent in a few milliseconds). The share is now dealt out in hundredths of a second, and a command is looked at every millisecond while space is falling or little room is left. Twelve to two hundred writers at once now end at 1.12 to 1.15 GB.

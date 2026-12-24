@@ -477,7 +477,10 @@ class GuestSide:
 
     def _asked(self, r):
         if r.get("error"):
-            raise ModelError(r["error"])
+            why = str(r["error"])
+            if why.startswith("FileNotFoundError"):  # (deleted meanwhile, by the model or from another window)
+                why = "That file or folder is no longer there. Refresh the list."
+            raise ModelError(why)
         return r
 
     def op_my_files(self, v, path="", **_):
