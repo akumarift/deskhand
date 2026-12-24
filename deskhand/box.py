@@ -423,6 +423,8 @@ class Box:
         self.wrote = 0.0                         # when a command last ended: a while after it, the folder is counted often
         self.retired = False                     # switched off or removed: this object starts nothing any more
         self.tools = threading.Semaphore(2)      # file requests of this person at the same moment
+        self.still = threading.Lock()            # held from holding the container still until it is let go or ended
+        self.thawed = False
 
     # -- life
     def _state(self) -> str:
@@ -496,8 +498,12 @@ class Box:
         self.used = time.monotonic()
         if status != "running" or not getattr(self, "ice", ""):
             self.ice = self._ice()
-        elif status == "running":
-            self.freeze(False)                       # never left held still by something that went wrong half-way
+        if not self.thawed:
+            # Once, the first time this engine meets the container: an engine that ended in the middle of a count
+            # may have left it held still. Never later: that let it go in the middle of somebody's count (any
+            # file request did, and 2 GB went into a 1 GB folder).
+            self.thawed = True
+            self.freeze(False)
 
     def _ice(self) -> str:
         """The file through which the system stops and starts everything in this container at once, in a fraction
@@ -511,6 +517,29 @@ class Box:
         except (OSError, subprocess.SubprocessError):
             pass
         return ""
+
+    def end(self) -> bool:
+        """Everything in the container is killed by the system itself, held still or not, with no program started
+        for it and nothing of podman's waited for."""
+        try:
+            with open(os.path.dirname(self.ice) + "/cgroup.kill", "w") as f:
+                f.write("1")
+            return True
+        except (OSError, AttributeError, TypeError):
+            return False
+
+    def pids(self):
+        """The machine's numbers of everything running in the container, read from the system's own list (asking
+        podman can hang for a quarter of a minute while the container is held still). None if it cannot be read."""
+        try:
+            found, top = [], os.path.dirname(self.ice)
+            for d, _, names in os.walk(top):
+                if "cgroup.procs" in names:
+                    with open(d + "/cgroup.procs") as f:
+                        found += f.read().split()
+            return found
+        except (OSError, AttributeError, TypeError):
+            return None
 
     def freeze(self, on: bool) -> bool:
         try:
@@ -579,6 +608,14 @@ class Box:
     def run(self, command: str, stopped, limit: float = 120) -> str:
         """One command inside, as shell.run does it outside: with a time limit and a Stop that works."""
         out, said = self._run(command, stopped, limit)
+        for _ in range(4):
+            if not (said and "paused" in said):
+                break
+            # it was being held still for a count at that moment (their own other command's): again, after it
+            with self.still:
+                pass
+            time.sleep(0.03)
+            out, said = self._run(command, stopped, limit)
         if said:
             # podman itself could not start it (its own words, which a command cannot fake: the command's output
             # is kept apart): the container is full of processes or has fallen over. Afresh, once; the files stay.
@@ -612,29 +649,50 @@ class Box:
                 cap = f"ulimit -f {max(1, room // 1024)}\n"
                 # (not a login shell: nothing in the person's folder runs before or after the command by itself)
                 # (the system's own shell by its full name: one of that name in the person's folder would not set the limit)
+                before = set(self.pids() or ()) if cold else None
                 p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "/usr/bin/bash", "-c", "exec 2>&1\n" + cap + command],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                 end, note, recount = time.monotonic() + limit, "", 0.0
+                begun = time.monotonic() + 1 if cold else 0.0    # (at the latest: a second from now)
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
                     # more than this person's room, or the machine below its reserve, is stopped within moments.
                     free = free_space(self.dir)
                     over = free < RESERVE
-                    if free0 - free > room and (cold or time.monotonic() > recount):
+                    if begun:
+                        # Until the command is really inside, a fall in free space is not its doing, and a container
+                        # held still at that moment cannot take it at all (beside a writing neighbour, half of all
+                        # commands failed to start). The fall is measured from when it is in.
+                        now = self.pids()
+                        if now is None or set(now) - before or time.monotonic() > begun:
+                            begun = 0.0
+                        free0 = free
+                    elif free0 - free > room and (cold or time.monotonic() > recount):
                         # The machine's free space fell by more than this person has left. Everything in the
                         # container is held still at once (a disk like this one takes five gigabytes a second), then
                         # their folder is counted: it may have been somebody else's writing.
-                        held = self.freeze(True)
-                        got, recount = usage(self.files), time.monotonic() + 1
-                        unseen = self.hidden()       # files deleted while still open: room that no folder count shows
-                        if got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST:
-                            over = True              # (it stays held until it is stopped, just below)
-                        else:                        # it was somebody else's writing: this person's command goes on
-                            self._size = (time.monotonic(), *got)
-                            free0, room = free_space(self.dir), max(0, self.room() - unseen) + slack
-                            if held:
-                                self.freeze(False)
+                        # One count at a time for a container, and nothing lets it go in between.
+                        with self.still:
+                            held, clear = self.freeze(True), False
+                            try:
+                                got, recount = usage(self.files), time.monotonic() + 1
+                                unseen = self.hidden()   # files deleted while still open: room that no folder count shows
+                                clear = not (got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3
+                                             or got[1] > FILES_MOST)
+                                if clear:            # it was somebody else's writing: this person's command goes on
+                                    self._size = (time.monotonic(), *got)
+                                    free0, room = free_space(self.dir), max(0, self.room() - unseen) + slack
+                            finally:
+                                if clear:
+                                    if held:
+                                        self.freeze(False)
+                                else:
+                                    over = True
+                                    # ended while still held, by the system itself: nothing inside writes another
+                                    # byte, and podman is not asked to stop what is held still (it can hang)
+                                    if not self.end() and held:
+                                        self.freeze(False)
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
                                 if flood else "Stopped: it was filling more disk space than this account has."
@@ -723,13 +781,15 @@ class Box:
                 "        except OSError: pass\n"
                 "print(sum(seen.values()))")
         try:
-            for _ in range(3):                       # (it fails now and then while programs inside come and go)
-                top = podman("top", self.id, "hpid", timeout=15)
-                if top.returncode == 0:
-                    break
-            else:
-                return 1 << 60                       # it could not be looked at: assume the worst
-            pids = top.stdout.decode().split()[1:]
+            pids = self.pids()
+            if pids is None:                         # (no list from the system here: podman is asked)
+                for _ in range(3):                   # (it fails now and then while programs inside come and go)
+                    top = podman("top", self.id, "hpid", timeout=15)
+                    if top.returncode == 0:
+                        break
+                else:
+                    return 1 << 60                   # it could not be looked at: assume the worst
+                pids = top.stdout.decode().split()[1:]
             if not pids:
                 return 0
             r = podman("unshare", "/usr/bin/python3", "-I", "-c", code, str(self.files), *pids[:2000], timeout=30)
@@ -756,7 +816,7 @@ class Box:
                 self._size, self.wrote = (0.0, self._size[1], self._size[2]), time.monotonic()
             self.tools.release()
 
-    def _tool(self, op, args, timeout, again, most, stopped) -> dict:
+    def _tool(self, op, args, timeout, again, most, stopped, waits=4) -> dict:
         try:
             # `timeout` inside as well: when the wait out here is over, the helper in there ends too
             p = subprocess.Popen(["podman", "exec", "-i", "-w", "/", "-e", "PATH=/usr/bin:/bin", self.id,
@@ -814,6 +874,11 @@ class Box:
             return r if isinstance(r, dict) else {"error": "The file tools in the container gave no proper answer."}
         except ValueError:
             if again and p.returncode in (125, 126, 127, 255) and said:   # full of processes: afresh, once
+                if b"paused" in said and waits:      # held still for a count at that moment: after it, as it is
+                    with self.still:
+                        pass
+                    time.sleep(0.03)
+                    return self._tool(op, args, timeout, again, most, stopped, waits - 1)
                 self.down()
                 self.up()
                 return self._tool(op, args, timeout, False, most, stopped)

@@ -1,5 +1,11 @@
 # Changes
 
+## 0.11.15
+From a thirteenth independent review, of the two things 0.11.13 and 0.11.14 added. Both had faults:
+- Any file request made while a command was writing let the container go in the middle of its count: 1.3 to 2.0 GB went into a 1 GB folder. A count now has the container to itself until it is let go or ended, and a container over its limit is ended by the system while still held, so nothing inside writes another byte. The same attempts now end at 1.10 to 1.15 GB.
+- A container held still just as a command was starting could make podman hang for a quarter of a minute, and beside somebody else's heavy writing half of a nearly full person's commands failed to start. What runs inside is now read from the system's own list instead of asking podman, a fall in free space is measured from when the command is really inside, and a request that meets a held container waits and tries again instead of stopping that person's container.
+- Known and left: while others write a great deal, a person whose folder is nearly full has their commands held for a moment at each count (0.2 s, up to 0.8 s with 200,000 files).
+
 ## 0.11.14
 From a twelfth independent review, aimed only at the disk limit. Commands now hold: every attempt ended at about 1.1 GB on a 1 GB limit. One way round was left, through uploads:
 - Files added through "My files", and files the model writes, were checked against a count of the folder up to 30 seconds old: two uploads at a time put 1.9 GB into a 1 GB folder. The folder is now counted afresh before every such write; the same flood ends at 1.01 GB.
