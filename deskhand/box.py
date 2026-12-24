@@ -42,7 +42,7 @@ ENV DEBIAN_FRONTEND=noninteractive HOME=/home/me LANG=C.UTF-8 PIP_BREAK_SYSTEM_P
     PYTHONUSERBASE=/home/me/.local NPM_CONFIG_PREFIX=/home/me/.npm-global PATH=/home/me/.local/bin:/home/me/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python3-venv git curl wget \\
     ca-certificates build-essential nano less unzip zip jq nodejs npm procps file && rm -rf /var/lib/apt/lists/*
-COPY tools.py files.py net.py reap.py /usr/local/lib/dh/
+COPY tools.py files.py net.py /usr/local/lib/dh/
 RUN mkdir -p /home/me /run/dh && chown 1000:1000 /home/me
 USER 1000:1000
 WORKDIR /home/me
@@ -91,7 +91,7 @@ def _available() -> str:
 def _sources() -> dict:
     here = Path(__file__).parent
     return {"tools.py": (here / "tools.py").read_bytes(), "files.py": (here / "_box_files.py").read_bytes(),
-            "net.py": (here / "_box_net.py").read_bytes(), "reap.py": (here / "_box_reap.py").read_bytes()}
+            "net.py": (here / "_box_net.py").read_bytes()}
 
 
 def image() -> str:
@@ -417,6 +417,7 @@ class Box:
                 "--read-only", "--read-only-tmpfs=false", "--no-hosts",
                 "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777", "--tmpfs", "/var/tmp:rw,nosuid,nodev,size=64m,mode=1777",
                 "--tmpfs", "/run:rw,nosuid,nodev,size=8m,mode=755",
+                "--tmpfs", "/dev/shm:rw,nosuid,nodev,size=64m,mode=1777",    # (programs that share memory between their workers need it)
                 "-v", f"{self.files}:{HOME}:rw,U,nosuid,nodev", "-v", f"{self.run_dir}:/run/dh:ro",
                 "--label", "deskhand=box", image(), timeout=180)
             if r.returncode:
@@ -519,13 +520,10 @@ class Box:
                 # No file this command (or anything it leaves running) writes can be larger than the room that is
                 # left: the system itself stops the write there, however fast the disk is.
                 cap = f"ulimit -f {max(1, room // 1024)}\n"
-                # ...and what the command leaves running is stopped when it ends (reap.py): nothing writes on after
-                # the space was counted, and nothing keeps deleted files open.
-                script = ("exec 2>&1\n" + cap + "(\n" + command + "\n)\n__dh=$?\n"
-                          + " ".join(PY) + " /usr/local/lib/dh/reap.py\nexit $__dh")
-                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-lc", script],
+                # (not a login shell: nothing in the person's folder runs before or after the command by itself)
+                p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "bash", "-c", "exec 2>&1\n" + cap + command],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-                end, note, recount, forgiven = time.monotonic() + limit, "", 0.0, False
+                end, note, recount = time.monotonic() + limit, "", 0.0
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
@@ -536,13 +534,12 @@ class Box:
                         # The machine's free space fell by more than this person has left. It may have been somebody
                         # else's writing: their folder is counted before anything is stopped.
                         got, recount = usage(self.files), time.monotonic() + 1
-                        if got is None or got[0] > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST or forgiven:
-                            # (a second fall the folder does not explain: files that were deleted while still
-                            #  open take room that no count sees. The stop gives it back.)
+                        unseen = self.hidden()       # files deleted while still open: room that no folder count shows
+                        if got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST:
                             over = True
-                        else:
+                        else:                        # it was somebody else's writing: this person's command goes on
                             self._size = (time.monotonic(), *got)
-                            free0, room, forgiven = free, self.room() + 100 * 1024 ** 2, True
+                            free0, room = free, max(0, self.room() - unseen) + 100 * 1024 ** 2
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
                                 if flood else "Stopped: it was filling more disk space than this account has."
@@ -561,6 +558,11 @@ class Box:
                 text = out.read().decode("utf-8", "replace").strip()
                 err.seek(0)
                 said = err.read(2000).decode("utf-8", "replace").strip()
+            # What the command left running is stopped, from out here, where nothing inside can prevent it: a
+            # program in the background would write on after the count, or keep deleted files open. (Stopping it from
+            # inside the person's own shell was got round five ways in a review.)
+            if not note:
+                self.clear()
             self.used = self.wrote = time.monotonic()
             self._size = (0.0, self._size[1], self._size[2])   # count again next time: the command may have written a lot
             if not note and self.full():
@@ -573,6 +575,42 @@ class Box:
             return f"{note or f'Exit code {p.returncode}.'}\n{text or '(no output)'}", ""
         finally:
             _turn.release()
+
+    def clear(self):
+        """Stop every program in the container except its first process (which the system protects from signals
+        sent inside). A file request of the person's that runs at this moment is waited for, briefly."""
+        held = [self.tools.acquire(timeout=3) for _ in range(2)]
+        try:
+            podman("exec", "-w", "/", self.id, "/usr/bin/kill", "-9", "-1", timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            self.down()                          # it could not be done that way: the whole container, then
+        finally:
+            for got in held:
+                if got:
+                    self.tools.release()
+
+    def hidden(self) -> int:
+        """Bytes held by files that were deleted while a program inside still has them open. They take room on the
+        disk and appear in no folder. Looked at with the rights of the container's own user ids, from outside."""
+        code = ("import os,sys\nseen={}\n"
+                "for pid in sys.argv[1:]:\n"
+                "    d='/proc/'+pid+'/fd'\n"
+                "    try: names=os.listdir(d)\n"
+                "    except OSError: continue\n"
+                "    for n in names:\n"
+                "        try:\n"
+                "            if os.readlink(d+'/'+n).endswith(' (deleted)'):\n"
+                "                st=os.stat(d+'/'+n); seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
+                "        except OSError: pass\n"
+                "print(sum(seen.values()))")
+        try:
+            pids = podman("top", self.id, "hpid", timeout=15).stdout.decode().split()[1:]
+            if not pids:
+                return 0
+            r = podman("unshare", "/usr/bin/python3", "-I", "-c", code, *pids[:2000], timeout=30)
+            return int(r.stdout.decode().strip() or 0)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return 1 << 60                       # it could not be looked at: assume the worst
 
     def tool(self, op: str, args: dict, timeout=40, again=True, most=6_000_000, stopped=lambda: False) -> dict:
         """One request to the file tools inside. The answer is read up to `most` bytes and no further, the whole

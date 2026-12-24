@@ -816,3 +816,16 @@ def test_the_model_reads_a_web_page_but_never_a_local_one(chat, monkeypatch):
     script({"text": "ok"}); chat.ask("send", id=chat.id, text="hi"); chat.state("idle")
     assert "read_web" not in json.dumps(seen()[-1].get("tools", []))
     chat.ask("settings", change={"web_reading": True})
+
+
+def test_the_same_call_over_and_over_is_said_and_then_ended(chat):
+    chat.ask("settings", change={"mode": "ask_never"})
+    (chat.dir / "a.txt").write_text("one\n")
+    script(*[{"call": ["read_file", {"path": "a.txt"}]} for _ in range(8)], {"text": "never reached"})
+    chat.ask("send", id=chat.id, text="what is in a.txt?")
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    tools = [i for i in items if i["t"] == "tool"]
+    assert len(tools) == 6 and "same call 3 times" in tools[2]["result"] and "never reached" not in json.dumps(items)
+    assert any("kept making the same tool call" in json.dumps(i) for i in items[-2:])
+    script(*[{"call": ["read_file", {"path": "a.txt"}]} for _ in range(8)])          # (the script left over is used up, harmlessly)

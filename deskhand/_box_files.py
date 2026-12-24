@@ -72,11 +72,13 @@ def main():
             if os.path.basename(raw) in ("", ".", "..") or str(p) == HOME or not str(p).startswith(HOME + "/"):
                 raise ToolError("Only things inside your own folder can be deleted here, by their own name.")
             if p.is_dir() and not p.is_symlink():
-                def again(fn, path, exc):        # a folder locked against its own owner (chmod 000): opened, then deleted
-                    os.chmod(path if os.path.isdir(path) and not os.path.islink(path) else os.path.dirname(path), 0o700)
-                    fn(path)
-                os.chmod(p, 0o700)
-                shutil.rmtree(p, onerror=again)
+                # by the system's own tools: they open folders their owner locked against themselves (chmod 000)
+                # and delete trees of any depth, which a walk from here did not
+                import subprocess
+                subprocess.run(["/usr/bin/chmod", "-R", "u+rwx", "--", str(p)], capture_output=True, timeout=25)
+                r = subprocess.run(["/usr/bin/rm", "-rf", "--", str(p)], capture_output=True, timeout=25)
+                if r.returncode or p.exists():
+                    raise ToolError("It could not be deleted completely: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
             else:
                 p.unlink()
             out = {"result": "Deleted."}

@@ -12,6 +12,7 @@ import http.client
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 import zlib
@@ -78,6 +79,20 @@ def _one(url: str, until: float, stopped) -> tuple:
         raise WebError("That address is not on the open internet.")
     port = u.port or (443 if u.scheme == "https" else 80)
     c = (_Pinned if u.scheme == "https" else _PinnedPlain)(u.hostname, ips[0], port, 8)
+    done = threading.Event()
+
+    def watch():
+        # The deadline holds for every part of the fetch, headers and chunk lines included, however slowly a
+        # server drips them: when it is reached (or Stop is pressed) the connection is closed under the reader.
+        while not done.wait(0.2):
+            if time.monotonic() > until or stopped():
+                try:
+                    if c.sock is not None:
+                        c.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
+    threading.Thread(target=watch, daemon=True).start()
     try:
         c.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
                   headers={"User-Agent": AGENT, "Accept-Language": "en;q=0.9,*;q=0.5", "Accept-Encoding": "gzip, identity",
@@ -94,8 +109,11 @@ def _one(url: str, until: float, stopped) -> tuple:
             data += unzip.decompress(chunk, MOST + 1 - len(data)) if unzip else chunk
         return r.status, r, data[:MOST]
     except (OSError, http.client.HTTPException, zlib.error, ssl.SSLError) as e:
+        if time.monotonic() > until or stopped():
+            raise WebError("Stopped." if stopped() else "The page took too long.") from None
         raise WebError(f"The page could not be fetched ({type(e).__name__}).") from None
     finally:
+        done.set()
         c.close()
 
 
@@ -116,7 +134,11 @@ def get(url: str, timeout=25, stopped=lambda: False) -> tuple:
                 raise WebError(f"The site answered with error {status}.")
             kind = r.getheader("Content-Type") or ""
             m = re.search(r"charset=([\w.:-]+)", kind, re.I)
-            enc = m.group(1) if m else "utf-8"
+            enc = (m.group(1) if m else "utf-8").lower()
+            # text encodings only: "zlib", "hex", "punycode" and the like are codecs too, and not for reading pages
+            if not re.fullmatch(r"utf-?(8|16|32)(-sig|le|be)?|us-ascii|ascii|latin-?1|iso-8859-\d{1,2}|windows-125\d|cp125\d|"
+                                r"shift[_-]jis|euc-(jp|kr)|gbk|gb2312|gb18030|big5|koi8-[ru]|mac-?roman", enc):
+                enc = "utf-8"
             try:
                 codecs.lookup(enc)
             except LookupError:

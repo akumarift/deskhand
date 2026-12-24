@@ -1,5 +1,16 @@
 # Changes
 
+## 0.11.7
+From a fifth independent review:
+- What a command leaves running in a person's container is now stopped from outside the container, where nothing inside can prevent it. The clean-up of 0.11.6 ran inside the person's own shell and was got round five ways (a start-up file, a background subshell, a renamed program, an early bracket, killing the shell).
+- Files deleted while still open are counted exactly when the machine's free space falls: three hidden 700 MB writes against a 1 GB limit are stopped during the command, and the space is back when it ends. With that, the rule that stopped a command on a second unexplained fall is gone: somebody else's writing on the same disk, another person's or the owner's, no longer stops anyone.
+- A person's messages and chats are bounded: five messages waiting while the model works, 3,000 items a chat, 300 MB of chats in all; and a window that does not read what it is sent is disconnected instead of being queued for without end.
+- The web reader's deadline covers every part of a fetch (a server dripping its headers a byte at a time held it for 111 seconds against a limit of 5), and only real text encodings are accepted.
+- In a container, programs that share memory between their workers work again (Python's multiprocessing), a folder locked several levels deep can be deleted, and very deep trees too.
+- A rule in a person's chats, as in the owner's: a test that is already there is not rewritten to make it pass.
+- A model that makes the same tool call with the same result again and again is told so at the third time and stopped at the sixth. (Measured: one ran the same script 28 times in a row and never answered.)
+- Measured: coding jobs inside a container 29 of 30 at 7.4 s a job (the one failure was that repeating model, before the rule above); the same jobs outside 30 of 30.
+
 ## 0.11.6
 From a fourth independent review, of the last round of container fixes and of the new web reader:
 - The web reader connects to the very address it checked, under the site's name. It used to look the name up a second time, and a name can answer differently the second time or point at a local address in a form the check did not look at (a page was read from this machine that way in the review). One deadline now covers a whole fetch, Stop is heard during it, and a page built to be slow to take apart (5 seconds for 240 kB, with the whole engine waiting) takes a fraction of a second.

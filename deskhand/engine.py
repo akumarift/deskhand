@@ -150,12 +150,32 @@ class Viewer:
         threading.Thread(target=self._write, daemon=True).start()
 
     def send(self, msg):
+        # A guest's window that does not read what it is sent is not sent more and more: past a few dozen
+        # megabytes waiting, the line is closed. (Answers to "my file" are 13 MB each.)
+        if self.guest is not None and msg is not None:
+            try:
+                size = sum(len(v) for v in msg.values() if isinstance(v, str)) + 200
+            except Exception:
+                size = 200
+            self.waiting = getattr(self, "waiting", 0) + size
+            if self.waiting > 60_000_000 or self.out.qsize() > 2000:
+                self.gone = True
+                try:
+                    self.conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
+            msg = (msg, size)
         self.out.put(msg)
 
     def _write(self):
         try:
             while (msg := self.out.get()) is not None:
+                size = 0
+                if isinstance(msg, tuple):
+                    msg, size = msg
                 self.conn.sendall(json.dumps(msg, ensure_ascii=False).encode() + b"\n")
+                self.waiting = max(0, getattr(self, "waiting", 0) - size)
         except OSError:
             pass
 
@@ -535,7 +555,17 @@ class GuestSide:
                     raise ModelError("Another chat of yours is still answering. Stop it or wait for it to finish.")
                 if self.now["name"] == "paused":
                     return self.job.agent.answer("resume", text)
+                if self.job.agent._said.qsize() >= 5:       # words added while it works: a few wait, not thousands
+                    raise ModelError("Several of your messages are already waiting. Let it answer first.")
                 return self.job.agent.say(text)
+            if len(c["items"]) > 3000:
+                raise ModelError("This chat has become very long. Start a new one.")
+            try:                                     # what one person's chats may take on the owner's disk
+                kept = sum(f.stat().st_size for f in (self.folder / "chats").glob("*.json"))
+            except OSError:
+                kept = 0
+            if kept > 300_000_000:
+                raise ModelError("Your chats here take more than 300 MB. Delete some old ones first.")
             model = next((m for m in self._models() if m.id == c["model"]), None)
             if model is None:
                 raise ModelError("The owner of this machine has not shared a model with you yet." if not self._models()
