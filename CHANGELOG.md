@@ -1,5 +1,12 @@
 # Changes
 
+## 0.11.5
+- Reading the web without a browser. The chat model has a `read_web` tool that fetches one public page as plain text, links included, long pages in parts. Tried with the test model: "what is the newest stable Python on python.org's downloads page" and "in which year was the first Raspberry Pi released, according to Wikipedia" were each answered correctly in 7 seconds; the same kind of look-up by mouse and keyboard in a browser took about two minutes in an earlier test. The screen remains for pages that need clicking or signing in.
+  - Only public addresses on the web ports are fetched, checked on every redirect: this machine, the home network and private networks are refused, so a page cannot talk the model into reading a local service.
+  - It asks first, like a command, except with "Never ask". It can be switched off in Settings ("Models may read public web pages").
+- Searching: Deskhand has no search engine built in (the public ones turn automated readers away, which is theirs to decide). Settings takes the address of a search service of your own, SearXNG or one that answers the same way; with it the model gets `web_search` as well.
+- A person with a computer of their own does not get these: in their container they have `curl` through the filter, if you gave them internet.
+
 ## 0.11.4
 From a third independent review of the containers. Nothing inside reached the owner's files or a local address this time either; these were found and are fixed:
 - The disk limit, again: programs left running in the background kept writing between checks (2 GB on a 1 GB limit in four tries). Now no file a command writes can be larger than the room that is left (the system itself stops the write), a command that ends over the limit takes its container down with whatever it left running, and while the space is full nothing that can write runs: deleting has a tool of its own, and "My files". The same attempts now end at 1.1 GB on a 1 GB limit.

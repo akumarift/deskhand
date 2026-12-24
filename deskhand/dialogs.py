@@ -341,6 +341,18 @@ class SettingsDialog(QDialog):
                                   "chat sends it leaves your network and counts against that Claude plan. It gets "
                                   "no tools of its own; it works through Deskhand's tools and rules like any other "
                                   "model. Guests never get it.", "muted"))
+        self.web = QCheckBox("Models may read public web pages")
+        self.web.setChecked(bool(s.get("web_reading", True)))
+        self.search = line(s.get("search_server", ""), "Your own search service, for example http://127.0.0.1:8888. Empty: no search")
+        if "web_reading" in s:
+            form.addRow(label("The web", "title"))
+            form.addRow(self.web)
+            form.addRow("", label("The chat model can fetch a public page as plain text when it knows the address: a second "
+                                  "instead of the minutes a browser on the screen takes. Addresses on this machine and your "
+                                  "own networks are never fetched. It asks first, except with \"Never ask\".", "muted"))
+            form.addRow("Search service", self.search)
+            form.addRow("", label("Deskhand has no search engine built in. With the address of a search service of your own "
+                                  "(SearXNG or one that answers the same way) the model can search as well.", "muted"))
         self.images = line(s.get("image_server", ""), "For example http://127.0.0.1:1234. Empty: no pictures")
         self.guest_images = QCheckBox("Guests may have pictures made too")
         self.guest_images.setChecked(bool(s.get("guest_images")))
@@ -425,6 +437,7 @@ class SettingsDialog(QDialog):
         return {"commands": self.commands.isChecked(), "max_steps": self.steps.value(), "image_side": self.side.value(),
                 "talk_rounds": self.rounds.value(), "claude_cli": self.claude.isChecked(),
                 "image_server": self.images.text().strip(), "guest_images": self.guest_images.isChecked(),
+                "web_reading": self.web.isChecked(), "search_server": self.search.text().strip(),
                 "protected": [p.strip() for p in self.protected.toPlainText().splitlines() if p.strip()]}
 
 

@@ -46,6 +46,13 @@ TOOLS = {
              {"steps": {"type": "array", "items": {"type": "string"}, "description": "the steps, a few words each; 2 to 8"},
               "done": {"type": "integer", "description": "how many of the steps are finished, counted from the first"}},
              ["steps"]),
+    "read_web": ("Read one public web page as plain text (its links are written as [words](address)). Fast: use it, not the "
+                 "screen, whenever you know or can work out the address (documentation, an encyclopedia article, a news "
+                 "page, a site's own search page). Long pages come in parts.",
+                 _p(url=("string", "the page's address"), part=("integer", "which part of a long page, default 1")), ["url"]),
+    "web_search": ("Search the web with the owner's search service. Gives titles, addresses and a line of text; read the "
+                   "page itself with read_web before you rely on it.",
+                   _p(query=("string", "the words to search for")), ["query"]),
     "delete_file": ("Delete one file or folder (with everything in it) from the person's own space.",
                     _p(path=("string", "the file or folder to delete")), ["path"]),
     "make_image": ("Make a picture with the image model on this machine and show it in the chat. Write the prompt yourself "
@@ -167,6 +174,10 @@ def label(name, a) -> str:
         return f"Forget note {a.get('number', '')}"
     if name == "use_screen":
         return f"Use the screen: {a.get('task', '')}"
+    if name == "read_web":
+        return f"Read the web page {a.get('url', '')}" + (f" (part {a['part']})" if a.get("part") else "")
+    if name == "web_search":
+        return f"Search the web for “{a.get('query', '')}”"
     if name == "delete_file":
         return f"Delete {a.get('path', '')}"
     if name == "make_image":

@@ -713,11 +713,17 @@ class Engine:
                 "model": c.model, "screen_model": c.screen_model, "folder": c.folder,
                 "servers": [s["url"] for s in c.servers], "protected": c.protected, "fenced": shell.fenced(),
                 "talk_rounds": c.talk_rounds, "claude_cli": c.claude_cli, "claude_found": bool(shutil.which("claude")),
-                "image_server": c.image_server, "guest_images": c.guest_images}
+                "image_server": c.image_server, "guest_images": c.guest_images,
+                "web_reading": c.web_reading, "search_server": c.search_server}
 
     def op_settings(self, v, change, **_):
-        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps", "talk_rounds", "claude_cli", "guest_images")
-              if k in change}
+        ok = {k: change[k] for k in ("mode", "commands", "image_side", "max_steps", "talk_rounds", "claude_cli", "guest_images",
+                                     "web_reading") if k in change}
+        if "search_server" in change:
+            url = str(change["search_server"]).strip().rstrip("/")
+            if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?(/[\w./\-]*)?", url):
+                raise ModelError("The search service's address should look like http://127.0.0.1:8888")
+            ok["search_server"] = url
         if "image_server" in change:                 # only an address on this machine or its own networks is asked
             url = str(change["image_server"]).strip().rstrip("/")
             if url and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?(/[\w./\-]*)?", url):
@@ -731,7 +737,7 @@ class Engine:
             raise ValueError("Unknown mode")
         order = [ASK_ALL, ASK_COMMANDS, ASK_NEVER]
         looser = "mode" in ok and order.index(ok["mode"]) > order.index(self.cfg.mode)
-        looser = looser or (ok.get("commands") and not self.cfg.commands)
+        looser = looser or (ok.get("commands") and not self.cfg.commands) or (ok.get("web_reading") and not self.cfg.web_reading)
         if looser and self.jobs:
             # A model working on the screen could otherwise click its own leash off in a Deskhand window.
             raise ModelError("While a model is working, Deskhand can only be told to ask more, not less. "

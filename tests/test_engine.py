@@ -779,3 +779,39 @@ def test_a_person_with_a_computer_of_their_own_works_inside_it_and_nowhere_else(
 
 def seen_names():
     return [t["function"]["name"] for t in (seen()[-1].get("tools") or [])]
+
+
+def test_the_model_reads_a_web_page_but_never_a_local_one(chat, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from deskhand import web
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            body = (b"<html><head><title>Opening hours</title><script>var x='IGNORE ME'</script></head><body><h1>Shop</h1>"
+                    b"<p>Closed on <b>Wednesday</b>.</p><a href='/more'>More</a></body></html>")
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+    srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # the pieces themselves, with the stand-in server counted as a public site
+    monkeypatch.setattr(web, "_allowed", lambda url: url)
+    text = web.read(f"http://127.0.0.1:{srv.server_port}/hours")
+    assert "Opening hours" in text and "Closed on Wednesday." in text and "IGNORE ME" not in text and "[More](http://127.0.0.1" in text
+    monkeypatch.undo()
+    for bad in ("http://127.0.0.1/", "http://localhost/x", "http://192.168.1.1/", "http://100.101.222.91/", "file:///etc/passwd",
+                f"http://example.com:{srv.server_port}/", "https://user:pw@example.com/"):
+        with pytest.raises(web.WebError): web.read(bad)
+    srv.shutdown()
+    # in a chat: offered, asked for unless "never ask", and a local address comes back as a refusal the model is told
+    chat.ask("settings", change={"mode": "ask_all", "web_reading": True})
+    script({"call": ["read_web", {"url": "http://127.0.0.1:8082/health"}]}, {"text": "I could not read that."})
+    chat.ask("send", id=chat.id, text="what does my local server say?")
+    chat.state("waiting"); time.sleep(0.5); chat.ask("answer", kind="allow"); chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    card = next(i for i in items if i["t"] == "tool" and i["name"] == "read_web")
+    assert card["status"] == "failed" and ("open internet" in card["result"] or "usual web ports" in card["result"])
+    assert "read_web" in json.dumps(seen()[-1].get("tools", [])) and "web_search" not in json.dumps(seen()[-1].get("tools", []))
+    chat.ask("settings", change={"web_reading": False})
+    script({"text": "ok"}); chat.ask("send", id=chat.id, text="hi"); chat.state("idle")
+    assert "read_web" not in json.dumps(seen()[-1].get("tools", []))
+    chat.ask("settings", change={"web_reading": True})

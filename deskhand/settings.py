@@ -89,6 +89,8 @@ class Settings(_Stored):
     protected_set: int = 1        # which of the built-in lists above have been added already
     chat_temperature: float = 0.6 # how freely chat answers are worded; below 0 = whatever the model's server is set to.
                                   # Measured on 45 coding jobs: 1.0 (the server's) 8.4 s a job, 0.7 and 0.3 both 5.5 s, same passes.
+    web_reading: bool = True      # may the chat model read public web pages as text (read_web)
+    search_server: str = ""       # the owner's own search service (SearXNG-style), e.g. http://127.0.0.1:8888; "" = no web_search
     image_server: str = ""        # where an image model answers on this machine, e.g. http://127.0.0.1:1234; "" = no pictures
     guest_images: bool = False    # may guests have pictures made (it is the one tool a guest can get)
     guests: list = field(default_factory=list)    # [{"name", "added"}]: people invited to chat, nothing more

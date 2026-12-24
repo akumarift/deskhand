@@ -12,6 +12,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - The model reads, searches and edits files in a working folder you choose (there is a folder browser), and shows every change as a diff. An existing file has to be read before it can be overwritten.
 - It runs terminal commands, with a time limit, a Stop that works, and your protected places kept out.
 - Several chats can work at the same time, and a "round table" lets two or more models discuss one question.
+- It reads public web pages as plain text when it needs to look something up (seconds, where a browser on the screen takes minutes), and searches if you give it a search service of your own.
 - Attach a picture to a message for models that can see.
 - Have pictures made: with an image model on the same machine (stable-diffusion.cpp's `sd-server`, for example) the chat model writes the prompt from what you describe and the picture appears in the chat. Set its address under Settings, "Picture server".
 - Notes: the model can remember things about you, the machine and your projects between chats. You see every note before it is kept and can edit them all.
