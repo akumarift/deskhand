@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.13
+From an eleventh independent review. Memory, processors, the number of processes, the clean-up after a command and the internet filter all held under attack. The disk limit did not, in two ways:
+- Space could be reserved without being written (a gigabyte in a millisecond, of any size, past every check). Reserving is now refused inside a container; programs fall back to writing, which can be seen.
+- Plain writing is fast enough here (five to six gigabytes a second) to land gigabytes between two looks: twelve writers at once put 2.2 GB into a 1 GB folder before they were stopped. A running command is now watched two hundred times a second, and the moment the machine's free space falls by more than the person has left, everything in the container is held still through the system's own control file (a fraction of a millisecond, no program to start), the folder is counted, and only then is it let go on or stopped. The same attempts now end at 1.1 to 1.3 GB on a 1 GB limit, and somebody else's writing still disturbs nobody.
+
 ## 0.11.12
 From a tenth independent review, of the engine and invitation side this time. It found nothing serious: no way for a person to read or change the owner's or another person's data, to get a shell from their key, or to bring the engine down. Seven lesser things:
 - For people who accept invitations: a window that connected by an invitation is a guest there whatever that machine says. A dishonest inviter's machine could have claimed the window was its owner's, which shows the switch that lends it the invited person's own screen. A pasted invitation also no longer takes the place of a saved machine of the same name.

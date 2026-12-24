@@ -104,7 +104,7 @@ def filter_file() -> str:
                 "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr", "chroot", "bpf", "perf_event_open", "userfaultfd",
                 "keyctl", "add_key", "request_key", "ptrace", "process_vm_readv", "process_vm_writev", "kexec_load",
                 "init_module", "finit_module", "delete_module", "swapon", "swapoff", "reboot", "name_to_handle_at",
-                "open_by_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register", "socket"}
+                "open_by_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register", "socket", "fallocate"}
         rules = []
         for r in d.get("syscalls", []):
             names = [n for n in r.get("names", []) if n not in gone]
@@ -114,6 +114,9 @@ def filter_file() -> str:
         rules.append({"names": ["clone"], "action": "SCMP_ACT_ALLOW",
                       "args": [{"index": 0, "value": 0x7E020000, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]})
         rules.append({"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38})      # "not there": programs fall back to clone
+        # Reserving disk space without writing it takes a gigabyte a millisecond, faster than anything can watch.
+        # "Not supported here": programs then write the space out, which can be seen and stopped.
+        rules.append({"names": ["fallocate"], "action": "SCMP_ACT_ERRNO", "errnoRet": 95})
         # Sockets of the ordinary kinds only (local, internet, the kernel's own notices). The container has no
         # network, but some kinds of socket do not ask whether there is one: AF_VSOCK reached the machine itself.
         for family in (1, 2, 10, 16):
@@ -491,6 +494,31 @@ class Box:
             if r.returncode:
                 raise BoxError("The container could not be started: " + r.stderr.decode("utf-8", "replace").strip()[-300:])
         self.used = time.monotonic()
+        if status != "running" or not getattr(self, "ice", ""):
+            self.ice = self._ice()
+        elif status == "running":
+            self.freeze(False)                       # never left held still by something that went wrong half-way
+
+    def _ice(self) -> str:
+        """The file through which the system stops and starts everything in this container at once, in a fraction
+        of a millisecond and with no program to start for it. "" where this user may not write it."""
+        try:
+            r = podman("container", "inspect", "-f", "{{.State.CgroupPath}}", self.id, timeout=20)
+            for d in ("/sys/fs/cgroup" + r.stdout.decode().strip(),):
+                f = d + "/cgroup.freeze"
+                if r.returncode == 0 and d.endswith(".scope") and os.access(f, os.W_OK):
+                    return f
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return ""
+
+    def freeze(self, on: bool) -> bool:
+        try:
+            with open(self.ice, "w") as f:
+                f.write("1" if on else "0")
+            return True
+        except (OSError, AttributeError, TypeError):
+            return False
 
     def down(self):
         with self.lock:
@@ -585,22 +613,27 @@ class Box:
                 p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "/usr/bin/bash", "-c", "exec 2>&1\n" + cap + command],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                 end, note, recount = time.monotonic() + limit, "", 0.0
+                cold = bool(getattr(self, "ice", ""))    # can be held still at once: then it is watched 200 times a second
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
                     # more than this person's room, or the machine below its reserve, is stopped within moments.
                     free = free_space(self.dir)
                     over = free < RESERVE
-                    if free0 - free > room and time.monotonic() > recount:
-                        # The machine's free space fell by more than this person has left. It may have been somebody
-                        # else's writing: their folder is counted before anything is stopped.
+                    if free0 - free > room and (cold or time.monotonic() > recount):
+                        # The machine's free space fell by more than this person has left. Everything in the
+                        # container is held still at once (a disk like this one takes five gigabytes a second), then
+                        # their folder is counted: it may have been somebody else's writing.
+                        held = self.freeze(True)
                         got, recount = usage(self.files), time.monotonic() + 1
                         unseen = self.hidden()       # files deleted while still open: room that no folder count shows
                         if got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3 or got[1] > FILES_MOST:
-                            over = True
+                            over = True              # (it stays held until it is stopped, just below)
                         else:                        # it was somebody else's writing: this person's command goes on
                             self._size = (time.monotonic(), *got)
-                            free0, room = free, max(0, self.room() - unseen) + 100 * 1024 ** 2
+                            free0, room = free_space(self.dir), max(0, self.room() - unseen) + 100 * 1024 ** 2
+                            if held:
+                                self.freeze(False)
                     if stopped() or time.monotonic() > end or flood or over:
                         note = ("Stopped by the user." if stopped() else "Stopped: it wrote more than 200 MB of output."
                                 if flood else "Stopped: it was filling more disk space than this account has."
@@ -613,7 +646,7 @@ class Box:
                         except subprocess.TimeoutExpired:
                             pass
                         break
-                    time.sleep(0.05)
+                    time.sleep(0.005 if cold else 0.05)
                 size = out.seek(0, os.SEEK_END)
                 out.seek(max(0, size - 12000))
                 text = out.read().decode("utf-8", "replace").strip()
