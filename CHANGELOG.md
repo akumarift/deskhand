@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.14
+From a twelfth independent review, aimed only at the disk limit. Commands now hold: every attempt ended at about 1.1 GB on a 1 GB limit. One way round was left, through uploads:
+- Files added through "My files", and files the model writes, were checked against a count of the folder up to 30 seconds old: two uploads at a time put 1.9 GB into a 1 GB folder. The folder is now counted afresh before every such write; the same flood ends at 1.01 GB.
+- Where a machine cannot hold a container still at once, a command is watched more often and given less room up front.
+
 ## 0.11.13
 From an eleventh independent review. Memory, processors, the number of processes, the clean-up after a command and the internet filter all held under attack. The disk limit did not, in two ways:
 - Space could be reserved without being written (a gigabyte in a millisecond, of any size, past every check). Reserving is now refused inside a container; programs fall back to writing, which can be seen.

@@ -604,7 +604,9 @@ class Box:
             env = [x for k, v in PROXY.items() for x in ("-e", f"{k}={v}")]
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 # what the command writes, errors included, goes to `out`; `err` gets only what podman itself says
-                free0, room = free_space(self.dir), self.room() + 100 * 1024 ** 2
+                cold = bool(getattr(self, "ice", ""))    # can be held still at once: then it is watched 200 times a second
+                slack = (100 if cold else 20) * 1024 ** 2   # (where it cannot be held still, less is given away up front)
+                free0, room = free_space(self.dir), self.room() + slack
                 # No file this command (or anything it leaves running) writes can be larger than the room that is
                 # left: the system itself stops the write there, however fast the disk is.
                 cap = f"ulimit -f {max(1, room // 1024)}\n"
@@ -613,7 +615,6 @@ class Box:
                 p = subprocess.Popen(["podman", "exec", "-w", HOME, *env, self.id, "/usr/bin/bash", "-c", "exec 2>&1\n" + cap + command],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                 end, note, recount = time.monotonic() + limit, "", 0.0
-                cold = bool(getattr(self, "ice", ""))    # can be held still at once: then it is watched 200 times a second
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
@@ -631,7 +632,7 @@ class Box:
                             over = True              # (it stays held until it is stopped, just below)
                         else:                        # it was somebody else's writing: this person's command goes on
                             self._size = (time.monotonic(), *got)
-                            free0, room = free_space(self.dir), max(0, self.room() - unseen) + 100 * 1024 ** 2
+                            free0, room = free_space(self.dir), max(0, self.room() - unseen) + slack
                             if held:
                                 self.freeze(False)
                     if stopped() or time.monotonic() > end or flood or over:
@@ -646,7 +647,7 @@ class Box:
                         except subprocess.TimeoutExpired:
                             pass
                         break
-                    time.sleep(0.005 if cold else 0.05)
+                    time.sleep(0.005 if cold else 0.02)
                 size = out.seek(0, os.SEEK_END)
                 out.seek(max(0, size - 12000))
                 text = out.read().decode("utf-8", "replace").strip()
@@ -744,8 +745,15 @@ class Box:
         if not self.tools.acquire(timeout=20):
             return {"error": "Two of your file requests are still running. Try again in a moment."}
         try:
+            writes = op in ("put", "change", "apply")
+            if writes and (why := self.full()):      # counted afresh for every write (see below), so this is the folder as it is
+                return {"error": why}
             return self._tool(op, args, timeout, again, most, stopped)
         finally:
+            if op in ("put", "change", "apply", "remove"):
+                # The folder has changed: the next question about its size is answered by counting, not from
+                # memory. (Uploads were checked against a count up to 30 s old: 1.9 GB went into a 1 GB folder.)
+                self._size, self.wrote = (0.0, self._size[1], self._size[2]), time.monotonic()
             self.tools.release()
 
     def _tool(self, op, args, timeout, again, most, stopped) -> dict:
