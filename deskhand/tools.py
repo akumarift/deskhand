@@ -296,7 +296,10 @@ class Files:
         else:
             new = a["content"]
         diff = list(difflib.unified_diff((old or "").splitlines(), new.splitlines(), lineterm="", n=2))[2:]
-        return f, new, "\n".join(diff[:400]) + ("\n…" if len(diff) > 400 else "")
+        # at most 400 lines, 300 characters each, 60,000 in all: one small change to a file that is one long line
+        # made a diff of megabytes, which then sat in the chat
+        shown = "\n".join(line if len(line) <= 300 else line[:300] + "…" for line in diff[:400])
+        return f, new, shown[:60000] + ("\n…" if len(diff) > 400 or len(shown) > 60000 else "")
 
     @staticmethod
     def apply(f: Path, new: str):

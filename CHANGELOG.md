@@ -1,5 +1,14 @@
 # Changes
 
+## 0.11.10
+From an eighth independent review. The seventh round's fixes held, nothing reached the owner's files, and nothing it found was serious; seven smaller things:
+- Only ordinary kinds of socket can be opened in a person's container. One unusual kind (between a machine and its virtual machines) does not ask whether there is a network and reached the machine itself; nothing listens there today.
+- What waits to be sent to a person's window is measured by its real size (a folder listing counted as 200 bytes, so a window that never read could grow the engine by gigabytes), and a diff is at most 60,000 characters with lines cut at 300 (a one-character change to a file that is one long line stored 5.8 MB in the chat).
+- Without the system-call filter a container is not started at all (it used to start unfiltered where the machine's own list was missing), and a container made under an older filter is made again.
+- Deleted files that are held open in memory (in /tmp) are no longer counted as disk space.
+- The People page no longer fails when a folder cannot be counted in time.
+- A program inside can no longer end the container's first process with an interrupt signal.
+
 ## 0.11.9
 From a seventh independent review. The fixes of the sixth held; a fresh look at the whole design found these:
 - A person could replace their container's first program. It was started by its short name, and the search path begins in the person's own folder; their replacement then survived every clean-up and wrote without limit. It is started by its full name now, as is the shell their commands run in, and neither reads anything from the person's folder.

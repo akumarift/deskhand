@@ -53,6 +53,7 @@ if __name__ == "__main__":
     # As the container's first process it inherits every program that outlives its command. Those are stopped by
     # reap.py; this line lets the system clear them away, so that dead ones do not pile up against the process limit.
     signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)     # (the one signal a program inside could end this with)
     try:
         os.makedirs("/home/me", exist_ok=True)
     except OSError:

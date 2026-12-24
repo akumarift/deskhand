@@ -104,7 +104,7 @@ def filter_file() -> str:
                 "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr", "chroot", "bpf", "perf_event_open", "userfaultfd",
                 "keyctl", "add_key", "request_key", "ptrace", "process_vm_readv", "process_vm_writev", "kexec_load",
                 "init_module", "finit_module", "delete_module", "swapon", "swapoff", "reboot", "name_to_handle_at",
-                "open_by_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register"}
+                "open_by_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register", "socket"}
         rules = []
         for r in d.get("syscalls", []):
             names = [n for n in r.get("names", []) if n not in gone]
@@ -114,11 +114,24 @@ def filter_file() -> str:
         rules.append({"names": ["clone"], "action": "SCMP_ACT_ALLOW",
                       "args": [{"index": 0, "value": 0x7E020000, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]})
         rules.append({"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38})      # "not there": programs fall back to clone
+        # Sockets of the ordinary kinds only (local, internet, the kernel's own notices). The container has no
+        # network, but some kinds of socket do not ask whether there is one: AF_VSOCK reached the machine itself.
+        for family in (1, 2, 10, 16):
+            rules.append({"names": ["socket"], "action": "SCMP_ACT_ALLOW",
+                          "args": [{"index": 0, "value": family, "op": "SCMP_CMP_EQ"}]})
         d["syscalls"] = rules
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(d))
         return str(out)
     except (OSError, ValueError, KeyError):
+        return ""
+
+
+def filter_mark() -> str:
+    """A few letters that change when the filter does, kept on each container: one made under an older filter is made again."""
+    try:
+        return hashlib.sha256(Path(filter_file()).read_bytes()).hexdigest()[:10]
+    except OSError:
         return ""
 
 
@@ -410,8 +423,8 @@ class Box:
 
     # -- life
     def _state(self) -> str:
-        r = podman("container", "inspect", "-f", "{{.State.Status}}|{{.ImageName}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}",
-                   self.id, timeout=20)
+        r = podman("container", "inspect", "-f", "{{.State.Status}}|{{.ImageName}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}"
+                   '|{{index .Config.Labels "deskhand-filter"}}', self.id, timeout=20)
         return r.stdout.decode().strip() if r.returncode == 0 else ""
 
     def up(self):
@@ -435,7 +448,12 @@ class Box:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         if self.gate.srv is None:
             self.gate.open()
-        want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * 1e9)}"
+        mark = filter_mark()
+        if not mark:
+            # No filter, no container: without it a program inside can make namespaces and mounts of its own.
+            raise BoxError("People's containers cannot be started on this machine: its list of system calls that containers "
+                           f"may use ({SECCOMP}) is missing, and Deskhand builds its own stricter one from it.")
+        want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * 1e9)}|{mark}"
         status, _, have = self._state().partition("|")
         if status and have != want:                # another version of the tools, or other limits: made again (the files stay)
             podman("rm", "-f", "-t", "0", self.id, timeout=60)
@@ -448,7 +466,7 @@ class Box:
                 # An ordinary user inside, with no special rights at all: outside it is a user id that owns nothing
                 # but this person's folder (not the owner's own id, which root in the container would be).
                 "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                *(("--security-opt", "seccomp=" + sec) if (sec := filter_file()) else ()),
+                "--security-opt", "seccomp=" + filter_file(), "--label", "deskhand-filter=" + mark,
                 # A range of user ids of its own for each container: the limits the kernel keeps per user (file
                 # watches, for one) are then per person, and no two people's files share an owner on the machine.
                 "--userns", "auto:size=2000",
@@ -649,15 +667,16 @@ class Box:
     def hidden(self) -> int:
         """Bytes held by files that were deleted while a program inside still has them open. They take room on the
         disk and appear in no folder. Looked at with the rights of the container's own user ids, from outside."""
-        code = ("import os,sys\nseen={}\n"
-                "for pid in sys.argv[1:]:\n"
+        code = ("import os,sys\nseen={}\ndev=os.stat(sys.argv[1]).st_dev\n"      # only what is on the disk their folder is on:
+                "for pid in sys.argv[2:]:\n"
                 "    d='/proc/'+pid+'/fd'\n"
                 "    try: names=os.listdir(d)\n"
                 "    except OSError: continue\n"
                 "    for n in names:\n"
                 "        try:\n"
                 "            if os.readlink(d+'/'+n).endswith(' (deleted)'):\n"
-                "                st=os.stat(d+'/'+n); seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
+                "                st=os.stat(d+'/'+n)\n"
+                "                if st.st_dev==dev: seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
                 "        except OSError: pass\n"
                 "    m='/proc/'+pid+'/map_files'\n"          # ...and those still mapped into memory after their last handle was closed
                 "    try: names=os.listdir(m)\n"
@@ -665,14 +684,15 @@ class Box:
                 "    for n in names:\n"
                 "        try:\n"
                 "            if os.readlink(m+'/'+n).endswith(' (deleted)'):\n"
-                "                st=os.stat(m+'/'+n); seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
+                "                st=os.stat(m+'/'+n)\n"
+                "                if st.st_dev==dev: seen[(st.st_dev,st.st_ino)]=st.st_blocks*512\n"
                 "        except OSError: pass\n"
                 "print(sum(seen.values()))")
         try:
             pids = podman("top", self.id, "hpid", timeout=15).stdout.decode().split()[1:]
             if not pids:
                 return 0
-            r = podman("unshare", "/usr/bin/python3", "-I", "-c", code, *pids[:2000], timeout=30)
+            r = podman("unshare", "/usr/bin/python3", "-I", "-c", code, str(self.files), *pids[:2000], timeout=30)
             return int(r.stdout.decode().strip() or 0)
         except (OSError, subprocess.SubprocessError, ValueError):
             return 1 << 60                       # it could not be looked at: assume the worst

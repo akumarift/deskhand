@@ -153,10 +153,11 @@ class Viewer:
         # A guest's window that does not read what it is sent is not sent more and more: past a few dozen
         # megabytes waiting, the line is closed. (Answers to "my file" are 13 MB each.)
         if self.guest is not None and msg is not None:
-            try:
-                size = sum(len(v) for v in msg.values() if isinstance(v, str)) + 200
+            try:                                     # written out once, here: its true size is then known
+                msg = json.dumps(msg, ensure_ascii=False).encode() + b"\n"
+                size = len(msg)
             except Exception:
-                size = 200
+                return
             self.waiting = getattr(self, "waiting", 0) + size
             if self.waiting > 60_000_000 or self.out.qsize() > 2000:
                 self.gone = True
@@ -174,7 +175,7 @@ class Viewer:
                 size = 0
                 if isinstance(msg, tuple):
                     msg, size = msg
-                self.conn.sendall(json.dumps(msg, ensure_ascii=False).encode() + b"\n")
+                self.conn.sendall(msg if isinstance(msg, bytes) else json.dumps(msg, ensure_ascii=False).encode() + b"\n")
                 self.waiting = max(0, getattr(self, "waiting", 0) - size)
         except OSError:
             pass
@@ -826,7 +827,8 @@ class Engine:
             if g.get("box"):                         # looked at only: asking for a person's Box here would reset its limits
                 b = box.peek(g["name"])
                 folder = data_dir() / "guests" / g["name"] / "files"
-                files = b.size() if b is not None else box.usage(folder)[0] if folder.is_dir() else 0
+                files = b.size() if b is not None else (box.usage(folder) or (0, 0))[0] if folder.is_dir() else 0
+                files = min(files, 1 << 50)          # (a count that could not be made shows as full, not as a crash)
             out.append({"name": g["name"], "added": g.get("added", ""), "on": g.get("on") is not False,
                         "images": g.get("images", self.cfg.guest_images), "per_hour": int(g.get("per_hour", 12)),
                         "seen": g.get("seen", 0), "here": any(w.guest == g["name"] for w in list(self.viewers)),

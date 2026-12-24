@@ -456,8 +456,9 @@ class ChatAgent(Control):
                            stopped=self._stop_flag.is_set)
                 if r.get("error"):
                     raise ToolError(r["error"])
-                it["diff"], it["result"] = r["diff"], "Done."
+                it["diff"], it["result"] = str(r.get("diff", ""))[:61000], "Done."
                 self._box_seen[a["path"]] = r.get("mtime", 0)
+            it["result"] = str(it["result"])[:40000]      # whatever came back from inside: bounded in the chat
             it["status"] = "ok"
         except (ToolError, OSError) as e:
             it["status"], it["result"] = "failed", str(e)
