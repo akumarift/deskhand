@@ -17,9 +17,20 @@ def main():
     try:
         if op in ("list_files", "read_file", "search"):
             out = {"result": getattr(f, op)(**a)}
+            if op == "read_file":
+                out["mtime"] = f.path(a["path"]).stat().st_mtime
         elif op == "stat":
             p = f.path(a["path"])
             out = {"is_file": p.is_file(), "mtime": p.stat().st_mtime if p.exists() else 0}
+        elif op == "change":                     # write_file or edit_file in one go: checked, worked out, made
+            p = f.path(a["args"]["path"])
+            if a["name"] == "write_file" and p.is_file() and a.get("seen") != p.stat().st_mtime:
+                raise ToolError("Not written: this file already exists and you have not read it as it is now in this "
+                                "chat. Read it first. Then use edit_file for a change, or write_file if it really is to "
+                                "be replaced.")
+            p, new, diff = f.plan(a["name"], a["args"])
+            f.apply(p, new)
+            out = {"diff": diff, "mtime": p.stat().st_mtime}
         elif op == "plan":                       # work out a change without making it
             p, new, diff = f.plan(a["name"], a["args"])
             out = {"path": str(p), "new": new, "diff": diff}
@@ -52,6 +63,16 @@ def main():
                 target = folder / (f"{stem} ({n}).{ext}" if dot and stem else f"{name} ({n})")
             target.write_bytes(base64.b64decode(a["data"]))
             out = {"name": target.name}
+        elif op == "remove":                     # one file or folder of the person's, from their "My files" window
+            import shutil
+            p = f.path(a["path"])
+            if str(p) == HOME or not str(p).startswith(HOME + "/"):
+                raise ToolError("Only things inside your own folder can be deleted here.")
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+            out = {"result": "Deleted."}
         elif op == "apply":
             f.apply(f.path(a["path"]), a["new"])
             out = {"result": "Done."}

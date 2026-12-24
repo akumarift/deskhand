@@ -390,7 +390,7 @@ class Job(Hooks):
 
 
 GUEST_OPS = {"hello", "models", "new_chat", "open_chat", "delete_chat", "set_chat", "send", "stop", "pause", "answer",
-             "my_files", "my_file", "put_file"}
+             "my_files", "my_file", "put_file", "drop_file"}
 QUIET_OPS = {"ack", "rect", "frame_ok", "watch"}        # things a window says that mean nothing for a guest
 
 
@@ -462,6 +462,9 @@ class GuestSide:
 
     def op_my_file(self, v, path, **_):
         return self._asked(self._own().tool("get", {"path": str(path), "most": 10_000_000}, timeout=60, most=14_500_000))
+
+    def op_drop_file(self, v, path, **_):
+        return self._asked(self._own().tool("remove", {"path": str(path)}, timeout=60))
 
     def op_put_file(self, v, name, data, path="", **_):
         b = self._own()

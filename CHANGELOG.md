@@ -1,5 +1,10 @@
 # Changes
 
+## 0.11.3
+- Working in a person's container is as fast as working outside one. Every tool call asked Podman whether it was installed (more than half a second each time), and a file write took four calls into the container; the answer is now remembered and a write is one call. Measured with the fifteen coding jobs done for a pretend guest inside a container, twice each: 30 of 30 passed at 13.7 s a job before, 30 of 30 at 5.9 s now (the same jobs outside a container: 5.8 s).
+- "My files" can delete a file or folder (it asks first).
+- README and SECURITY.md describe accounts, containers and what they do and do not protect.
+
 ## 0.11.2
 From a second independent review of the containers. It confirmed that nothing inside reaches the owner's files or a local address, and found these, all fixed here:
 - The disk limit could be beaten in one burst (6 GB written in a second against a 1 GB limit, before the first check). The machine's free space is now read twenty times a second while a command runs: the same attempt stops at about 1.5 GB. A full folder still runs commands, so that things can be deleted; and the machine keeps 20 GB free whatever happens.

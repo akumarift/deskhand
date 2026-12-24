@@ -64,8 +64,20 @@ def podman(*args, timeout=60, stdin=None) -> subprocess.CompletedProcess:
     return subprocess.run(["podman", *args], capture_output=True, input=stdin, timeout=timeout)
 
 
+_can = [0.0, ""]
+
+
 def available() -> str:
-    """Why people cannot have containers on this machine, or ""."""
+    """Why people cannot have containers on this machine, or "". A yes is remembered for a while: asking podman
+    takes more than half a second, and this is asked before every command."""
+    if _can[0] and time.monotonic() - _can[0] < 600:
+        return ""
+    why = _available()
+    _can[0] = 0.0 if why else time.monotonic()
+    return why
+
+
+def _available() -> str:
     if not shutil.which("podman"):
         return "Podman is not installed on this machine (sudo apt install podman)."
     try:

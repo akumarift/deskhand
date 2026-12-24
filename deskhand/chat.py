@@ -390,24 +390,16 @@ class ChatAgent(Control):
                     raise ToolError(r["error"])
                 it["result"] = r["result"]
                 if name == "read_file":
-                    self._box_seen[a["path"]] = b.tool("stat", {"path": a["path"]}).get("mtime", 0)
-            else:                                 # write_file, edit_file
+                    self._box_seen[a["path"]] = r.get("mtime", 0)
+            else:                                 # write_file, edit_file: checked, worked out and made in one call inside
                 if why := b.full():
                     raise ToolError(why)
-                now = b.tool("stat", {"path": a["path"]})
-                if name == "write_file" and now.get("is_file") and self._box_seen.get(a["path"]) != now.get("mtime"):
-                    raise ToolError("Not written: this file already exists and you have not read it as it is now in this "
-                                    "chat. Read it first. Then use edit_file for a change, or write_file if it really is to "
-                                    "be replaced.")
-                plan = b.tool("plan", {"name": name, "args": a}, stopped=self._stop_flag.is_set)
-                if plan.get("error"):
-                    raise ToolError(plan["error"])
-                it["diff"] = plan["diff"]
-                done = b.tool("apply", {"path": a["path"], "new": plan["new"]})
-                if done.get("error"):
-                    raise ToolError(done["error"])
-                it["result"] = "Done."
-                self._box_seen[a["path"]] = b.tool("stat", {"path": a["path"]}).get("mtime", 0)
+                r = b.tool("change", {"name": name, "args": a, "seen": self._box_seen.get(a["path"])},
+                           stopped=self._stop_flag.is_set)
+                if r.get("error"):
+                    raise ToolError(r["error"])
+                it["diff"], it["result"] = r["diff"], "Done."
+                self._box_seen[a["path"]] = r.get("mtime", 0)
             it["status"] = "ok"
         except (ToolError, OSError) as e:
             it["status"], it["result"] = "failed", str(e)

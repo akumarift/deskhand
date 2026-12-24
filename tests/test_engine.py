@@ -755,6 +755,8 @@ def test_a_person_with_a_computer_of_their_own_works_inside_it_and_nowhere_else(
         rows = {r["name"]: r for r in g.ask("my_files")["rows"]}
         assert {"hello.py", "notes.txt", "notes (2).txt"} <= set(rows) and rows["notes.txt"]["size"] == 15
         assert base64.b64decode(g.ask("my_file", path="notes.txt")["data"]) == b"from my own PC\n"
+        assert g.ask("drop_file", path="notes (2).txt").get("result") == "Deleted." and "notes (2).txt" not in [r["name"] for r in g.ask("my_files")["rows"]]
+        assert "error" in g.ask("drop_file", path="/etc/hostname") and "error" in g.ask("drop_file", path="/home/me")
         far = g.ask("my_file", path="../../etc/passwd")                                              # the container's own, not this machine's
         assert "akuma" not in base64.b64decode(far.get("data", "")).decode("utf-8", "replace")
         assert "error" in g.ask("my_file", path=str(chat.dir / "owner-secret.txt"))

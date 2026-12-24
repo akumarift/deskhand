@@ -698,6 +698,7 @@ class MyFilesDialog(QDialog):
         top.addWidget(self.where, 1)
         top.addWidget(button("Refresh", "", lambda: self.go(self.path)))
         foot.addWidget(button("Add a file from this computer…", "", self._put))
+        foot.addWidget(button("Delete…", "", self._drop))
         foot.addStretch()
         foot.addWidget(button("Save to this computer…", "go", self._get))
         foot.addWidget(button("Close", "", self.accept))
@@ -763,6 +764,19 @@ class MyFilesDialog(QDialog):
             except OSError as e:
                 self.news.setText(f"Not saved: {e.strerror or e}")
         self.win.ask("my_file", lambda r: (self.win.warn.hide(), got(r)), path=self.path.rstrip("/") + "/" + row["name"])
+
+    def _drop(self):
+        row = self._picked()
+        if not row:
+            return self.news.setText("Choose a file or folder first.")
+        from PySide6.QtWidgets import QMessageBox
+        what = f"the folder “{row['name']}” and everything in it" if row["dir"] else f"“{row['name']}”"
+        if QMessageBox.question(self, "Delete", f"Delete {what} from your folder on {self.win.where}? This cannot be undone.") \
+                != QMessageBox.Yes:
+            return
+        self.win.ask("drop_file", lambda r: (self.win.warn.hide(), self.news.setText(r["error"]) if r.get("error")
+                                             else (self.go(self.path), self.news.setText(f"Deleted {row['name']}."))),
+                     path=self.path.rstrip("/") + "/" + row["name"])
 
     def _put(self):
         name, _ = QFileDialog.getOpenFileName(self, "Add a file from this computer")

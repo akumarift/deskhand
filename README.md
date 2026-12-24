@@ -141,19 +141,29 @@ The window looks for a new release when it starts and once a day, and shows an "
 
 Anyone can install Deskhand; it then works with their own computer and their own models. There is no central server and nothing in the app points at your machine.
 
-## Guests: letting others chat with your models
+## People: accounts for friends and family
 
-Settings → Guests lets you invite people to chat with models on your machine, and nothing else.
+Settings → "People and what they may do…" lets you give others an account on your machine.
 
-1. Under Models, tick "Guests may chat with this model" for each model you want to share. Until you do, guests see none.
-2. In Settings → Guests, type a name and press Invite. Send the invitation text to your guest privately.
-3. Your guest installs Deskhand, chooses "Add a machine" and pastes the invitation.
+1. Under Models, tick "Guests may chat with this model" for each model you want to share. Until you do, they see none.
+2. On the People page, type a name and press Invite. Send the invitation text to that person privately.
+3. They install Deskhand, choose "Add a machine" and paste the invitation.
 
-- A guest can chat. A guest cannot see your files, run commands, use your screen, change settings, add models, or see your chats and notes. The model has no tools in a guest's chat.
-- Each invitation is a key that can only start Deskhand's guest connection on your machine: no terminal, no file transfer, no forwarding.
-- Remove a guest in the same place; they are disconnected at once.
-- Guests' chats are stored on your machine, where you could read them. Tell your guests.
-- Your guest's computer must be able to reach your machine by SSH, for example in your home network or a VPN such as Tailscale.
+Each person has a row that shows whether they are connected, when they were last there, and how many chats and pictures they have. Per person you set:
+
+- **May connect.** Off shuts them out at once and tells them why; on again, the same invitation works.
+- **May have pictures made**, and how many an hour (needs a picture server, see Settings).
+- **Has a computer of their own.** A private container on your machine with a folder of their own (needs Podman on the machine; the first use sets it up once, about 0.7 GB). In it the model reads and writes their files and runs commands for them: Python, Node, git and the usual build tools are there, and `pip` and `npm` install into their folder. A "My files" button in their window lets them look through the folder, save a file to their own computer and add one from it (10 MB each way).
+- **Internet in it**, and its **memory, processors and disk space** (2 GB, 2 processors and 5 GB unless you change them).
+
+What an account never gets: your files, commands on your machine, your screen, your settings, your chats and notes, other people's containers. Without a computer of their own the model has no tools in their chats except pictures, if you allowed those.
+
+- Each invitation is a key that can only start Deskhand's own connection on your machine: no terminal, no file transfer, no forwarding.
+- Remove a person in the same place: they are disconnected and their container is removed at once. Their chats and files stay on your machine until you delete them.
+- Their chats and files are stored on your machine, where you could read them. Tell them.
+- Their computer must be able to reach your machine by SSH, for example in your home network or a VPN such as Tailscale.
+- With internet switched on, what they do on the web comes from your connection.
+- Everyone shares the same models, so several people working at once slow each other down. At most three people's commands run at the same moment.
 - You, the owner, connect with your normal SSH login and can do everything.
 
 See [SECURITY.md](SECURITY.md).

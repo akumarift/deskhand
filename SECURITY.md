@@ -14,7 +14,13 @@ Deskhand lets a language model act on a computer, so read this before you rely o
 
 - **Your own PC is lent only on request.** A window carries out screen requests from a machine only after you switched "On: this PC" on for that machine, only a fixed list of them (screenshot, mouse, keys), and never for a guest connection. The choice is made anew each time you connect.
 
+- **A person with "a computer of their own" works in a container, not on your machine.** It is a rootless Podman container: inside, an ordinary user with no special rights on a system that cannot be written to; outside, a user id that owns nothing but that person's folder. Your files, other users and Deskhand's settings are not in it. It has no network: web traffic goes through Deskhand, which lets ports 80 and 443 to public addresses pass and refuses every private, local and VPN address. Memory, processors and the number of processes are capped by the system; the model's file tools for that person run inside the container too, so a link in their folder cannot be made to point at your files. Two independent reviews tried to break out and to exhaust the machine; what they found is fixed, and their attacks are part of the notes in the changelog.
+
 ## What it cannot do
+
+- A container is as strong as the Linux kernel and Podman. A flaw in either is a way out, to a user id that is not yours but is on your machine.
+- A container's disk limit is a stop after the fact, not a wall: Deskhand watches the machine's free space while a command runs and stops one that takes more than the person has left, which on a fast disk can be some hundreds of megabytes too late. The machine always keeps 20 GB free.
+- With internet switched on, what a person (or a model working for them) does on the web comes from your connection. The filter knows private addresses; it does not know your router's public address.
 
 - A model with "Never ask", or one that uses the mouse and keyboard, acts with your user's rights. Rules in its instructions are not a wall: a misled model can do damage. Watch it, and keep backups the machine cannot reach.
 - Without a working bubblewrap, a command is only refused when it names a protected place.
