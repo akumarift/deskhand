@@ -1,5 +1,11 @@
 # Changes
 
+## 0.11.16
+From a fourteenth independent review, of the rework in 0.11.15. The locks, the restart after a stop and forty ordinary commands on a quiet machine held. Three things did not:
+- Two commands of one person running at once ended each other (the clean-up after the first killed the second), and a second one starting just as the first ended could write a whole allowance of its own: 2.03 GB in a 1 GB folder. A person now has one command at a time; a second one, from another chat of theirs, waits its turn.
+- A deleted file whose only handle waits in a socket's queue is found by no count: 2.75 GB were held that way while a command ran. Space is now also judged by what happens: when the machine's space has fallen, the person's folder does not account for it, and the fall stops dead while their container is held still, that much is put down to them, and half their limit of it ends the command. The same attempt now ends at 1.1 GB. Beside a neighbour writing in bursts, a nearly full person's commands were not disturbed in three 40-second trials.
+- A file request that was ended along with a command's leftovers is tried once more.
+
 ## 0.11.15
 From a thirteenth independent review, of the two things 0.11.13 and 0.11.14 added. Both had faults:
 - Any file request made while a command was writing let the container go in the middle of its count: 1.3 to 2.0 GB went into a 1 GB folder. A count now has the container to itself until it is let go or ended, and a container over its limit is ended by the system while still held, so nothing inside writes another byte. The same attempts now end at 1.10 to 1.15 GB.

@@ -424,6 +424,7 @@ class Box:
         self.retired = False                     # switched off or removed: this object starts nothing any more
         self.tools = threading.Semaphore(2)      # file requests of this person at the same moment
         self.still = threading.Lock()            # held from holding the container still until it is let go or ended
+        self.one = threading.Lock()              # one command at a time for a person
         self.thawed = False
 
     # -- life
@@ -626,6 +627,21 @@ class Box:
         return out
 
     def _run(self, command: str, stopped, limit: float) -> tuple:
+        # One command at a time for a person; a second one (from another chat of theirs) waits its turn. Two at once
+        # ended each other (what a command leaves running is killed when it is done, and that was everything in
+        # the container), and the second could start on the first one's room: 2 GB in a 1 GB folder.
+        waited = time.monotonic()
+        while not self.one.acquire(timeout=0.2):
+            if stopped():
+                return "Stopped by the user.", ""
+            if time.monotonic() - waited > 300:
+                return "Not run: another command of yours has been running here for five minutes. Try again when it is done.", ""
+        try:
+            return self._run1(command, stopped, limit)
+        finally:
+            self.one.release()
+
+    def _run1(self, command: str, stopped, limit: float) -> tuple:
         self.up()
         if why := self.full():
             # Nothing that can write runs while the space is full: a command got half a gigabyte further each time
@@ -654,6 +670,7 @@ class Box:
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err)
                 end, note, recount = time.monotonic() + limit, "", 0.0
                 begun = time.monotonic() + 1 if cold else 0.0    # (at the latest: a second from now)
+                had, ghost = self._size[1], 0        # their folder at the last count; space gone that no count explains
                 while p.poll() is None:
                     flood = os.fstat(out.fileno()).st_size > 200_000_000
                     # The machine's free space is read on every pass (it costs nothing): a command that has taken
@@ -676,12 +693,28 @@ class Box:
                         with self.still:
                             held, clear = self.freeze(True), False
                             try:
+                                f1, t1 = free_space(self.dir), time.monotonic()
                                 got, recount = usage(self.files), time.monotonic() + 1
                                 unseen = self.hidden()   # files deleted while still open: room that no folder count shows
                                 clear = not (got is None or got[0] + unseen > self.limits["disk"] * 1024 ** 3
                                              or got[1] > FILES_MOST)
+                                if clear and held:
+                                    # Space can be held where no count finds it (a deleted file whose only handle
+                                    # waits in a socket's queue: 2.75 GB in a review, with the folder showing none).
+                                    # So it is judged by what happens: if the machine's space was falling, the folder
+                                    # does not account for it, and the fall stops dead while this container is held
+                                    # still, that much is put down to it. Half the limit of that ends the command.
+                                    # (measured between a moment after it was held and a tenth of a second later:
+                                    # the last few megabytes land just after the holding)
+                                    time.sleep(max(0.0, 0.06 - (time.monotonic() - t1)))
+                                    f2 = free_space(self.dir)
+                                    time.sleep(0.1)
+                                    gone = (free0 - f1) - max(0, got[0] + unseen - had)
+                                    if f2 - free_space(self.dir) < 1024 ** 2 and gone > 50 * 1024 ** 2:
+                                        ghost += gone
+                                    clear = ghost <= self.limits["disk"] * 1024 ** 3 // 2
                                 if clear:            # it was somebody else's writing: this person's command goes on
-                                    self._size = (time.monotonic(), *got)
+                                    self._size, had = (time.monotonic(), *got), got[0] + unseen
                                     free0, room = free_space(self.dir), max(0, self.room() - unseen) + slack
                             finally:
                                 if clear:
@@ -873,6 +906,8 @@ class Box:
             r = json.loads(out.decode("utf-8", "replace"))
             return r if isinstance(r, dict) else {"error": "The file tools in the container gave no proper answer."}
         except ValueError:
+            if p.returncode == 137 and waits:        # ended with a command's leftovers at that moment: once more
+                return self._tool(op, args, timeout, again, most, stopped, 0)
             if again and p.returncode in (125, 126, 127, 255) and said:   # full of processes: afresh, once
                 if b"paused" in said and waits:      # held still for a count at that moment: after it, as it is
                     with self.still:
