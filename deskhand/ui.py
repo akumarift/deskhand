@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QTextCursor
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QProgressBar, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QProgressBar, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon,
                                QVBoxLayout,
                                QWidget)
@@ -27,6 +27,10 @@ TIPS = ["Files are changed, commands run and clicks made only after you allow ea
         "Everything goes ahead at once, commands included."]
 BUSY = {"starting": "Starting", "looking": "Looking at the screen", "thinking": "Thinking", "acting": "Working",
         "waiting": "Waiting for you", "paused": "Paused", "asking": "Has a question"}
+
+
+IDEAS = ("Look at the files in this folder and tell me what is there.", "Write a small program, test it and show me that it works.",
+         "Check how this machine is doing: disk, memory and anything that failed.")
 
 
 class Post(QObject):
@@ -192,6 +196,12 @@ class Main(QWidget):
         self.blank_btn = button("", "go", lambda: self.blank_do and self.blank_do())
         b.addWidget(self.blank_text)
         b.addWidget(self.blank_btn, 0, Qt.AlignCenter)
+        self.ideas = QWidget()                       # something to start with, put into the message box to be changed
+        ideas = QVBoxLayout(self.ideas)
+        ideas.setContentsMargins(0, 14, 0, 0)
+        for text in IDEAS:
+            ideas.addWidget(button(text, "idea", lambda _=False, text=text: (self.input.setPlainText(text), self.input.setFocus())))
+        b.addWidget(self.ideas, 0, Qt.AlignCenter)
         b.addStretch(3)
         self.blank_do = None
 
@@ -219,6 +229,7 @@ class Main(QWidget):
             w.setAccessibleName(n)
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             w.setMinimumContentsLength(8)
+        self.mode.setMinimumContentsLength(20)       # "Ask before every change" is to be read in full
         self.model.setToolTip("The model you talk to. You can switch at any time, also in the middle of a chat.")
         self.screen_model.setToolTip("The model that uses the mouse and keyboard. It must be able to see pictures.")
         self.model.activated.connect(lambda _: self._choose_model("model", self.model))
@@ -234,20 +245,18 @@ class Main(QWidget):
         self.go = button("Send", "go", lambda: self.send())
         self.team = button("Round table", "", self._pick_team,
                            "Let other models join this chat: they answer each other in turn, and you can join in.")
-        self.tools = tools = QGridLayout()           # one row when there is room, two when the live screen takes it
+        self.tools = tools = QVBoxLayout()           # one row when there is room, two when the live screen takes it
         tools.setSpacing(8)
+        self.menus, self.extras = QHBoxLayout(), QHBoxLayout()
+        for w in (self.menus, self.extras):
+            w.setSpacing(8)
+            tools.addLayout(w)
         self.narrow = None
         self.fill = QProgressBar(textVisible=False)  # how full the model's memory for this chat is
         self.fill.setFixedHeight(5)
         self.fill.setRange(0, 100)
         self.fill.hide()
         self.fills = {}
-        send = QVBoxLayout()
-        send.setSpacing(6)
-        send.addWidget(self.go)
-        send.addWidget(self.use)
-        send.addWidget(self.where_btn)
-        send.addWidget(self.clip_btn)
         write = QHBoxLayout()
         write.setSpacing(10)
         typing = QVBoxLayout()
@@ -255,7 +264,7 @@ class Main(QWidget):
         typing.addWidget(self.chip, 0, Qt.AlignLeft)
         typing.addWidget(self.input, 1)
         write.addLayout(typing, 1)
-        write.addLayout(send)
+        write.addWidget(self.go, 0, Qt.AlignBottom)
         self.composer = QFrame(objectName="composer")
         c = QVBoxLayout(self.composer)
         c.setContentsMargins(12, 10, 12, 12)
@@ -266,7 +275,7 @@ class Main(QWidget):
 
         def fit(e, frame=self.composer):             # whenever the message box gets wider or narrower
             QFrame.resizeEvent(frame, e)
-            self._arrange(frame.width() < 760)
+            self._arrange(frame.width() < 1080)
         self.composer.resizeEvent = fit
 
         mid = QWidget()
@@ -571,22 +580,18 @@ class Main(QWidget):
         self._show_models()
 
     def _arrange(self, narrow):
-        """The menus under the message box: side by side, or the mode menu on a row of its own so nothing is cut off."""
+        """What is under the message box: all in one row, or the buttons on a row of their own so nothing is cut off."""
         if narrow == self.narrow:
             return
         self.narrow = narrow
-        for w in (self.model, self.screen_model, self.team, self.mode):
-            self.tools.removeWidget(w)
-        self.tools.addWidget(self.model, 0, 0)
-        self.tools.addWidget(self.screen_model, 0, 1)
-        self.tools.addWidget(self.team, 0, 2)
-        if narrow:
-            self.tools.addWidget(self.mode, 1, 0, 1, 3)
-        else:
-            self.tools.addWidget(self.mode, 0, 3)
-        for col, share in enumerate((3, 3, 2, 0 if narrow else 3)):
-            self.tools.setColumnStretch(col, share)
-
+        menus, extras = (self.model, self.screen_model, self.mode), (self.clip_btn, self.team, self.where_btn, self.use)
+        for w in menus + extras:
+            self.menus.removeWidget(w)
+            self.extras.removeWidget(w)
+        for w in menus:
+            self.menus.addWidget(w, 1)
+        for w in extras:
+            (self.extras if narrow else self.menus).addWidget(w, int(narrow))
 
     def _show_fill(self):
         share, cut = self.fills.get(self.chat.get("id"), self.chat.get("full") or (0, False))
@@ -858,6 +863,7 @@ class Main(QWidget):
         self.blank_btn.setVisible(bool(action))
         self.blank_btn.setText(action)
         self.blank_do = do
+        self.ideas.setVisible(text == "What shall we work on?" and not self.guest)
 
     # ---- sending and answering --------------------------------------------------------------
     def _mine(self):

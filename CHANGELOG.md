@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.1
+- The message area is half as high: the buttons that stood in a column beside the message box are now in the row with the menus, or in a second row when the window is narrow. The conversation gets the room.
+- An empty chat offers three things to start with. A click puts one into the message box, where you can change it before you send it.
+- "Files" and the folder button at the top are as large as the buttons beside them.
+
 ## 0.12.0
 - A "Files" button at the top of the window: the files on the machine with the models, as a tree you open folder by folder. Look at a text or a picture, find something by its name, make a folder, add a file from this computer, save one to it, rename or move, make a folder the chat's working folder, or write where a file is into your message. Deleting puts things in that machine's trash. Your protected places are not shown, and nothing is ever written over.
 - "My files", for people with a computer of their own on your machine, is the same tree now: new folders, renaming, moving and finding by name are new there. The tools in their container changed for it, so it is made afresh once, at its first use after the update (their files stay).
