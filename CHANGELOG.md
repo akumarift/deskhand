@@ -1,5 +1,10 @@
 # Changes
 
+## 0.12.0
+- A "Files" button at the top of the window: the files on the machine with the models, as a tree you open folder by folder. Look at a text or a picture, find something by its name, make a folder, add a file from this computer, save one to it, rename or move, make a folder the chat's working folder, or write where a file is into your message. Deleting puts things in that machine's trash. Your protected places are not shown, and nothing is ever written over.
+- "My files", for people with a computer of their own on your machine, is the same tree now: new folders, renaming, moving and finding by name are new there. The tools in their container changed for it, so it is made afresh once, at its first use after the update (their files stay).
+- A container left half-way by a crash or a power cut kept its person waiting at every try. Such leftovers are now cleared away when Deskhand starts, and one met later is made afresh.
+
 ## 0.11.20
 - The last open finding of the reviews is closed: this machine's own address on the open internet, and its router's, are no longer "the internet" for a person's container or for the model's web reading. Such an address passes every test for a public one and still leads home: to the router's settings page, to a forwarded port, to services of this machine. Deskhand learns it by local means only (Tailscale's own service if installed, a question to the router, the machine's network cards) and refuses it. If yours is not found that way, write it down: `"own_addresses": ["203.0.113.5", "myhome.example.org"]` in `engine.json`.
 - A person's commands take their turn in the order they were asked. Before, a chat running one command after another could keep a second chat of the same person waiting until it gave up.

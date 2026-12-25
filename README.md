@@ -9,7 +9,7 @@ Chat with your own local models and let them work on the computer they run on: r
 
 **Chat and code**
 - Chat with models that run on your own machine: Ollama, LM Studio, llama.cpp, or any server that speaks the same protocol. Nothing leaves your network unless you pick a model that runs elsewhere.
-- The model reads, searches and edits files in a working folder you choose (there is a folder browser), and shows every change as a diff. An existing file has to be read before it can be overwritten.
+- The model reads, searches and edits files in a working folder you choose (there is a folder browser), and shows every change as a diff. The "Files" button shows the files on that machine as a tree: look, find, add, save, rename, move, or put in the trash (protected places are left out). An existing file has to be read before it can be overwritten.
 - It runs terminal commands, with a time limit, a Stop that works, and your protected places kept out.
 - Several chats can work at the same time, and a "round table" lets two or more models discuss one question.
 - It reads public web pages as plain text when it needs to look something up (seconds, where a browser on the screen takes minutes), and searches if you give it a search service of your own.
@@ -154,7 +154,7 @@ Each person has a row that shows whether they are connected, when they were last
 
 - **May connect.** Off shuts them out at once and tells them why; on again, the same invitation works.
 - **May have pictures made**, and how many an hour (needs a picture server, see Settings).
-- **Has a computer of their own.** A private container on your machine with a folder of their own (needs Podman on the machine; the first use sets it up once, about 0.7 GB). In it the model reads and writes their files and runs commands for them: Python, Node, git and the usual build tools are there, and `pip` and `npm` install into their folder. A "My files" button in their window lets them look through the folder, save a file to their own computer and add one from it (10 MB each way).
+- **Has a computer of their own.** A private container on your machine with a folder of their own (needs Podman on the machine; the first use sets it up once, about 0.7 GB). In it the model reads and writes their files and runs commands for them: Python, Node, git and the usual build tools are there, and `pip` and `npm` install into their folder. A "My files" button in their window shows the folder as a tree: they can look at files, find, rename, move and delete them, make folders, save a file to their own computer and add one from it (10 MB each way).
 - **Internet in it**, and its **memory, processors and disk space** (2 GB, 2 processors and 5 GB unless you change them).
 
 There is a page to send along with the invitation: [docs/for-guests.md](docs/for-guests.md).

@@ -706,6 +706,34 @@ def test_each_person_has_an_account_with_its_own_switches(chat, painter):
     chat.ask("settings", change={"image_server": ""})
 
 
+# ---- the owner's own files -----------------------------------------------------------------------
+def test_the_owner_looks_through_the_files_and_a_guest_without_a_computer_does_not(chat, tmp_path):
+    import base64
+    from deskhand.settings import data_dir
+    b64 = base64.b64encode(b"mine\n").decode()
+    tmp_path = tmp_path / "owner"
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    r = chat.ask("my_files", path=str(tmp_path))
+    assert r["path"] == str(tmp_path) and [x["name"] for x in r["rows"]] == ["a"]
+    assert chat.ask("put_file", name="n.txt", data=b64, path=str(tmp_path / "a"))["name"] == "n.txt"
+    assert base64.b64decode(chat.ask("my_file", path=str(tmp_path / "a/n.txt"))["data"]) == b"mine\n"
+    assert "error" not in chat.ask("make_folder", path=str(tmp_path / "c")) and "error" not in chat.ask("move_file", path=str(tmp_path / "a/n.txt"), to=str(tmp_path / "c/m.txt"))
+    assert [x["path"] for x in chat.ask("find_files", path=str(tmp_path), words="m.txt")["rows"]] == ["c/m.txt"]
+    assert "protected" in chat.ask("my_files", path=str(data_dir()))["error"]                        # Deskhand's own folder: the model keys
+    assert "protected" in chat.ask("my_file", path=str(data_dir() / "engine.json"))["error"]
+    chat.ask("model_options", id=f"{URL}|qwen4-uncensored:latest", options={"guests": True})
+    chat.ask("invite_guest", name="zz-nobox")
+    try:
+        g = Raw({"op": "guest", "name": "zz-nobox"}); g.ask("hello", local=True)
+        for op, a in (("my_files", {"path": str(tmp_path)}), ("my_file", {"path": str(tmp_path / "c/m.txt")}), ("make_folder", {"path": str(tmp_path / "g")}),
+                      ("find_files", {"path": str(tmp_path), "words": "m"}), ("move_file", {"path": str(tmp_path / "c"), "to": str(tmp_path / "g")}),
+                      ("drop_file", {"path": str(tmp_path / "c")}), ("put_file", {"name": "x", "data": b64, "path": str(tmp_path)})):
+            assert "no computer of its own" in g.ask(op, **a)["error"], op
+    finally:
+        chat.ask("remove_guest", name="zz-nobox")
+    assert (tmp_path / "c/m.txt").exists() and not (tmp_path / "g").exists() and not (tmp_path / "x").exists()
+
+
 # ---- a computer of their own ---------------------------------------------------------------------
 def _boxes_here():
     try:
@@ -760,7 +788,12 @@ def test_a_person_with_a_computer_of_their_own_works_inside_it_and_nowhere_else(
         far = g.ask("my_file", path="../../etc/passwd")                                              # the container's own, not this machine's
         assert "akuma" not in base64.b64decode(far.get("data", "")).decode("utf-8", "replace")
         assert "error" in g.ask("my_file", path=str(chat.dir / "owner-secret.txt"))
-        assert "error" in chat.ask("my_files") or True                                               # (the owner has no such folder; not a guest request)
+        # folders, new names, looking for a file: inside their own folder only
+        assert g.ask("make_folder", path="/home/me/sub/deep").get("result") == "Made." and g.ask("my_files")["path"] == "/home/me"
+        assert g.ask("move_file", path="/home/me/notes.txt", to="/home/me/sub/deep/kept.txt").get("result") == "Moved."
+        assert [r["path"] for r in g.ask("find_files", words="KEPT")["rows"]] == ["sub/deep/kept.txt"]
+        assert "error" in g.ask("move_file", path="/home/me/hello.py", to="/home/me/sub/deep/kept.txt")   # never over something
+        assert "error" in g.ask("move_file", path="/etc/hostname", to="/home/me/x") and "error" in g.ask("make_folder", path="/tmp/../etc/x")
         # an existing file has to be read before it is replaced, in there too
         again = turn(("write_file", {"path": "hello.py", "content": "print(1)\n"}),)
         assert again[0]["status"] == "failed" and "have not read it" in again[0]["result"]

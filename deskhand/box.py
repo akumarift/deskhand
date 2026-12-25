@@ -611,7 +611,8 @@ class Box:
                            f"may use ({SECCOMP}) is missing, and Deskhand builds its own stricter one from it.")
         want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * PERIOD)}/{PERIOD}|{mark}"
         status, _, have = self._state().partition("|")
-        if status and have != want:                # another version of the tools, or other limits: made again (the files stay)
+        # another version of the tools, other limits, or stuck half-way after a crash: made again (the files stay)
+        if status and (have != want or status not in ("running", "exited", "created", "configured", "stopped")):
             podman("rm", "-f", "-t", "0", self.id, timeout=60)
             status = ""
         if not status:
@@ -1026,7 +1027,7 @@ class Box:
         if not self.tools.acquire(timeout=20):
             return {"error": "Two of your file requests are still running. Try again in a moment."}
         try:
-            writes = op in ("put", "change", "apply")
+            writes = op in ("put", "change", "apply", "mkdir")
             if writes and (why := self.full()):      # counted afresh for every write (see below), so this is the folder as it is
                 return {"error": why}
             return self._tool(op, args, timeout, again, most, stopped)
@@ -1197,15 +1198,14 @@ def stop_all():
 
 
 def stop_strays():
-    """Containers left running by an engine that is gone: nobody is behind their internet gate any more.
-    They are stopped; each comes back with its person's next command."""
+    """Containers left by an engine that is gone, running or stuck half-way: nobody is behind their internet gate any
+    more. They are thrown away (people's files are not in them); each is made again with its person's next command."""
     try:
-        ids = podman("ps", "-q", "--filter", "label=deskhand=box", timeout=30).stdout.decode().split()
-        known = {b.id for b in _boxes.values() if b.used}
-        names = podman("ps", "--format", "{{.Names}}", "--filter", "label=deskhand=box", timeout=30).stdout.decode().split()
-        for n in names:
-            if n not in known:
-                podman("stop", "-t", "0", n, timeout=60)
+        names = podman("ps", "-a", "--format", "{{.Names}}", "--filter", "label=deskhand=box", timeout=30).stdout.decode().split()
+        known = {b.id for b in _boxes.values() if b.used}      # (somebody may have come in already)
+        ids = [n for n in names if n not in known]
+        if ids:
+            podman("rm", "-f", "-t", "0", *ids, timeout=300)
         return len(ids)
     except (OSError, subprocess.SubprocessError):
         return 0

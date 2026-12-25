@@ -24,6 +24,7 @@ from . import box, guests, shell
 from .agent import Agent, Hooks
 from .chat import ChatAgent
 from .desktop import DesktopError, join_session, on_wayland, open_desktop
+from .files import Files
 from .library import Library, find_gguf
 from .memory import Memory
 from .talk import Talk
@@ -411,7 +412,7 @@ class Job(Hooks):
 
 
 GUEST_OPS = {"hello", "models", "new_chat", "open_chat", "delete_chat", "set_chat", "send", "stop", "pause", "answer",
-             "my_files", "my_file", "put_file", "drop_file"}
+             "my_files", "my_file", "put_file", "drop_file", "make_folder", "move_file", "find_files"}
 QUIET_OPS = {"ack", "rect", "frame_ok", "watch"}        # things a window says that mean nothing for a guest
 
 
@@ -491,6 +492,15 @@ class GuestSide:
 
     def op_drop_file(self, v, path, **_):
         return self._asked(self._own().tool("remove", {"path": str(path)}, timeout=60))
+
+    def op_find_files(self, v, words, path="", **_):
+        return self._asked(self._own().tool("find", {"path": str(path or "."), "words": str(words)[:200]}))
+
+    def op_make_folder(self, v, path, **_):
+        return self._asked(self._own().tool("mkdir", {"path": str(path)}))
+
+    def op_move_file(self, v, path, to, **_):
+        return self._asked(self._own().tool("move", {"path": str(path), "to": str(to)}))
 
     def op_put_file(self, v, name, data, path="", **_):
         b = self._own()
@@ -1022,6 +1032,31 @@ class Engine:
         names.sort(key=lambda n: (n.startswith("."), n.lower()))
         return {"path": str(f), "parent": str(f.parent) if f.parent != f else "", "folders": names[:2000],
                 "hidden": hidden, "home": str(Path.home()), "more": max(0, len(names) - 2000)}
+
+    # ---- the owner's "Files" window: the same requests as a guest's, on this machine itself (files.py)
+    def _files(self):
+        return Files(self.cfg.locked(), work=self.cfg.folder)
+
+    def op_my_files(self, v, path="", **_):
+        return self._files().tree(path)
+
+    def op_find_files(self, v, words, path="", **_):
+        return self._files().find(path, str(words)[:200])
+
+    def op_my_file(self, v, path, **_):
+        return self._files().get(path)
+
+    def op_put_file(self, v, name, data, path="", **_):
+        return self._files().put(name, data, path)
+
+    def op_make_folder(self, v, path, **_):
+        return self._files().make(path)
+
+    def op_move_file(self, v, path, to, **_):
+        return self._files().move(path, to)
+
+    def op_drop_file(self, v, path, **_):
+        return self._files().drop(path)
 
     def op_set_chat(self, v, id, change, **_):
         c = self._chat(id)

@@ -1,14 +1,19 @@
-"""Models, machines and settings."""
+"""Models, machines, files and settings."""
+import base64
+import os
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDateTime, Qt
+from PySide6.QtGui import QFontDatabase, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QScrollArea, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QInputDialog, QLineEdit, QPlainTextEdit, QListWidget, QListWidgetItem, QProgressBar, QSpinBox, QTabWidget,
-                               QVBoxLayout, QWidget)
+                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .link import LinkError, read_invite, write_invite
 from .memory import KINDS
 from .widgets import button, label
+
+PATH, DIR, BUSY = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2      # what a row of the file tree knows
 
 
 def spin(lo, hi, val, step, suffix=""):
@@ -691,112 +696,272 @@ class FolderDialog(QDialog):
         self.accept()
 
 
-class MyFilesDialog(QDialog):
-    """For a person with a computer of their own on the machine: what is in their folder there, with a way to
-    fetch a file to this computer and to add one from it."""
+class FilesDialog(QDialog):
+    """The files on the machine with the models, as a tree. For the owner: that machine's own folders, protected places
+    left out. For a guest: the folder of their own computer there. Both ask the engine the same questions."""
 
-    def __init__(self, win):
+    def __init__(self, win, start=""):
         super().__init__(win)
-        self.win, self.path, self.parent_path, self.rows = win, "", "", []
-        self.setWindowTitle(f"My files on {win.where}")
-        self.resize(680, 540)
-        self.where = label("", "muted")
-        self.list = QListWidget()
-        self.list.setObjectName("folders")
-        self.list.itemActivated.connect(self._open)
+        self.win, self.guest, self.root, self.above, self.home, self.sought = win, bool(win.guest), start, "", "", ""
+        self.setWindowTitle(f"{'My files' if self.guest else 'Files'} on {win.where}")
+        self.resize(860, 620)
+        self.where = line(start, "A folder on that machine, for example ~/projects/shop")
+        self.where.setReadOnly(self.guest)
+        self.where.returnPressed.connect(lambda: self.go(self.where.text().strip()))
+        self.seek = line("", "Find by name, then Enter")
+        self.seek.setMaximumWidth(210)
+        self.seek.returnPressed.connect(self._find)
+        self.seek.textChanged.connect(lambda t: None if t or not self.sought else self.go(self.root))
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Name", "Size", "Changed"])
+        self.tree.setAccessibleName("Files")
+        self.tree.setSelectionMode(QTreeWidget.SingleSelection)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.setColumnWidth(1, 90)
+        self.tree.setColumnWidth(2, 165)
+        self.tree.itemExpanded.connect(self._opened)
+        self.tree.itemActivated.connect(lambda it, _: None if it.data(0, DIR) else self._look(it))
+        self.tree.itemSelectionChanged.connect(self._picked)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._menu)
         self.news = label("", "muted")
-        self.up = button("↑  Up", "", lambda: self.go(self.parent_path))
-        top, foot = QHBoxLayout(), QHBoxLayout()
+        self.up = button("↑  Up", "", lambda: self.go(self.above))
+        top, foot, more = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
         top.addWidget(self.up)
+        if not self.guest:
+            top.addWidget(button("Home", "", lambda: self.go(self.home or "~")))
         top.addWidget(self.where, 1)
-        top.addWidget(button("Refresh", "", lambda: self.go(self.path)))
-        foot.addWidget(button("Add a file from this computer…", "", self._put))
-        foot.addWidget(button("Delete…", "", self._drop))
+        top.addWidget(self.seek)
+        top.addWidget(button("Refresh", "", lambda: self.go(self.root)))
+        self.rename, self.drop = button("Rename or move…", "", self._move), button("Delete…", "", self._drop)
+        self.save, self.look = button("Save to this computer…", "", self._get), button("Look at it", "", lambda: self._look(self._it()))
+        self.say = button("Name it in the chat", "", self._say, "Writes where it is into your message, so you can ask about it.")
+        self.work = button("Work here", "go", self._work, "The chat's models read and change files in this folder.")
+        more.addWidget(button("New folder…", "", self._make))
+        more.addWidget(button("Add a file from this computer…", "", self._put))
+        more.addWidget(self.rename)
+        more.addWidget(self.drop)
+        more.addStretch()
+        foot.addWidget(self.look)
+        foot.addWidget(self.save)
+        foot.addWidget(self.say)
         foot.addStretch()
-        foot.addWidget(button("Save to this computer…", "go", self._get))
+        foot.addWidget(self.work)
         foot.addWidget(button("Close", "", self.accept))
+        self.work.setVisible(not self.guest)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 20, 20, 16)
         lay.setSpacing(10)
-        lay.addWidget(label("This is your own folder on that machine. The model works on these files when you ask "
-                            "it to. Double-click a folder to open it; choose a file and save it to this computer, or "
-                            "add one from here (10 MB at most each way).", "muted"))
+        lay.addWidget(label("This is your own folder on that machine. The model works on these files when you ask it to."
+                            if self.guest else "The files on that machine. Protected places (Settings) are not shown.", "muted"))
         lay.addLayout(top)
-        lay.addWidget(self.list, 1)
+        lay.addWidget(self.tree, 1)
         lay.addWidget(self.news)
+        lay.addLayout(more)
         lay.addLayout(foot)
-        self.go("")
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)                  # Enter in a line of text does what that line says, and nothing else
+        self._picked()
+        self.go(start)
 
-    def go(self, path):
-        self.news.setText("Reading…")
-        self.win.ask("my_files", lambda r: (self.win.warn.hide(), self._fill(r)), path=path or "")
+    # ---- asking the machine
+    def _ask(self, op, then, **a):
+        def got(r):
+            self.win.warn.hide()
+            if r.get("error"):
+                old = "Unknown request" in r["error"] or r["error"].startswith("Guests cannot")
+                return self.news.setText("Deskhand on that machine is older and cannot do this yet. Update it there." if old else r["error"])
+            then(r)
+        self.win.ask(op, lambda r: got(r), **a)
 
+    # ---- the tree
     @staticmethod
     def _size(n):
         return f"{n} bytes" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} MB"
 
-    def _fill(self, r):
-        if r.get("error"):
-            return self.news.setText(r["error"])
-        self.path, self.parent_path, self.rows = r["path"], r.get("parent", ""), r.get("rows", [])
-        self.where.setText(self.path)
-        self.up.setEnabled(bool(self.parent_path))
-        self.list.clear()
-        for row in self.rows:
-            it = QListWidgetItem(("📁  " if row["dir"] else "      ") + row["name"] + ("" if row["dir"] else f"   ·   {self._size(row['size'])}"))
-            it.setData(Qt.UserRole, row)
-            self.list.addItem(it)
-        self.news.setText(f"{len(self.rows)} entries." if self.rows else "Nothing here yet.")
+    def _row(self, parent, name, path, is_dir, size=None, mtime=0):
+        when = QDateTime.fromSecsSinceEpoch(mtime).toString("d MMM yyyy, HH:mm") if mtime else ""
+        it = QTreeWidgetItem(parent, [("📁  " if is_dir else "") + name, "" if is_dir or size is None else self._size(size), when])
+        it.setData(0, PATH, path)
+        it.setData(0, DIR, is_dir)
+        it.setToolTip(0, path)
+        it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+        if is_dir:
+            it.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+        return it
 
-    def _picked(self):
-        it = self.list.currentItem() if self.list.selectedItems() else None
-        return it.data(Qt.UserRole) if it else None
+    def _fill(self, parent, r):
+        base = r["path"].rstrip("/")
+        for row in r.get("rows", []):
+            self._row(parent, row["name"], base + "/" + row["name"], row["dir"], row["size"], row["mtime"])
+        return len(r.get("rows", []))
 
-    def _open(self, it):
-        row = it.data(Qt.UserRole)
-        if row["dir"]:
-            self.go(self.path.rstrip("/") + "/" + row["name"])
+    def _open_now(self):
+        found, todo = [], [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while todo:
+            it = todo.pop()
+            if it.isExpanded():
+                found.append(it.data(0, PATH))
+                todo += [it.child(i) for i in range(it.childCount())]
+        return found
 
-    def _get(self):
-        row = self._picked()
-        if not row or row["dir"]:
-            return self.news.setText("Choose a file first.")
-        to, _ = QFileDialog.getSaveFileName(self, "Save to this computer", row["name"])
-        if not to:
-            return
-        self.news.setText("Fetching…")
+    def go(self, path, then=""):
+        """Shows this folder. What was open in it stays open, and `then` is chosen when it is there."""
+        self.news.setText("Reading…")
+        keep, chosen = set(self._open_now()), then or (self._it().data(0, PATH) if self._it() else "")
 
         def got(r):
-            if r.get("error"):
-                return self.news.setText(r["error"])
-            import base64
+            self.sought = ""
+            if self.seek.text():
+                self.seek.clear()
+            self.root, self.above, self.home = r["path"], r.get("parent", ""), r.get("home", self.home)
+            self.where.setText(self.root)
+            self.up.setEnabled(bool(self.above))
+            self.keep, self.want = keep, chosen
+            self.tree.clear()
+            n = self._fill(self.tree, r)
+            self.news.setText((f"{n} entries." if n else "Nothing here yet.") + (f" {r['more']} more are not listed." if r.get("more") else ""))
+            self._again(self.tree.invisibleRootItem())
+            self._picked()
+        self._ask("my_files", got, path=path or "")
+
+    def _again(self, parent):
+        for i in range(parent.childCount()):
+            it = parent.child(i)
+            if it.data(0, PATH) == self.want:
+                self.tree.setCurrentItem(it)
+                self.want = ""
+            if it.data(0, DIR) and it.data(0, PATH) in self.keep:
+                it.setExpanded(True)
+
+    def _opened(self, it):
+        if it.childCount() or it.data(0, BUSY):
+            return
+        it.setData(0, BUSY, True)
+        path = it.data(0, PATH)
+
+        def got(r):
+            here = self._at(path)                    # (the tree may have been filled afresh meanwhile)
+            if here is None or here.childCount():
+                return
+            here.setData(0, BUSY, False)
+            if not self._fill(here, r):
+                self.news.setText("That folder is empty.")
+                here.setChildIndicatorPolicy(QTreeWidgetItem.DontShowIndicator)
+            self._again(here)
+        self._ask("my_files", got, path=path)
+
+    def _at(self, path):
+        todo = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while todo:
+            it = todo.pop()
+            if it.data(0, PATH) == path:
+                return it
+            todo += [it.child(i) for i in range(it.childCount())]
+        return None
+
+    def _find(self):
+        words = self.seek.text().strip()
+        if not words:
+            return
+        self.news.setText("Looking…")
+
+        def got(r):
+            self.sought = words
+            self.tree.clear()
+            for f in r["rows"]:
+                self._row(self.tree, f["path"], self.root.rstrip("/") + "/" + f["path"], f["dir"])
+            n = len(r["rows"])
+            self.news.setText(("Nothing with that name." if not n else "The first 200 found." if n > 199 else f"{n} found.") + " Empty the search to go back.")
+            self._picked()
+        self._ask("find_files", got, path=self.root, words=words)
+
+    def _it(self):
+        return (self.tree.selectedItems() or [None])[0]
+
+    def _folder(self):
+        """Where new things go: the chosen folder, the one a chosen file is in, or the folder shown."""
+        it = self._it()
+        return self.root if it is None else it.data(0, PATH) if it.data(0, DIR) else it.data(0, PATH).rsplit("/", 1)[0] or "/"
+
+    def _picked(self):
+        it = self._it()
+        for b in (self.rename, self.drop, self.say):
+            b.setEnabled(bool(it))
+        for b in (self.look, self.save):
+            b.setEnabled(bool(it) and not it.data(0, DIR))
+        self.work.setText("Work in “" + ((self._folder().rstrip("/").rsplit("/", 1)[-1] or "/")[:24]) + "”")
+
+    def _menu(self, at):
+        it = self.tree.itemAt(at)
+        if it is None:
+            return
+        self.tree.setCurrentItem(it)
+        m, is_dir = QMenu(self), it.data(0, DIR)
+        for text, do in ([("Work here", self._work)] if is_dir and not self.guest else []) + ([] if is_dir else [("Look at it", lambda: self._look(it)), ("Save to this computer…", self._get)]) + [
+                ("New folder…", self._make), ("Add a file from this computer…", self._put), ("Name it in the chat", self._say),
+                ("Rename or move…", self._move), ("Delete…", self._drop)]:
+            m.addAction(text).triggered.connect(lambda *_, do=do: do())
+        m.exec(self.tree.viewport().mapToGlobal(at))
+
+    # ---- what can be done with one of them
+    def _bytes(self, it, then):
+        self.news.setText("Fetching…")
+        self._ask("my_file", lambda r: (self.news.setText(""), then(base64.b64decode(r["data"]), r.get("name", ""))), path=it.data(0, PATH))
+
+    def _look(self, it):
+        if it is None or it.data(0, DIR):
+            return
+
+        def show(data, name):
+            d, lay = QDialog(self), QVBoxLayout()
+            d.setWindowTitle(name)
+            d.resize(780, 600)
+            pic = QPixmap()
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")) and pic.loadFromData(data):
+                w = QLabel()
+                w.setAlignment(Qt.AlignCenter)
+                w.setPixmap(pic.scaled(1100, 700, Qt.KeepAspectRatio, Qt.SmoothTransformation) if pic.width() > 1100 or pic.height() > 700 else pic)
+            elif b"\0" in data[:8000]:
+                return self.news.setText("That is not a text or a picture. You can save it to this computer.")
+            else:
+                w = QPlainTextEdit(data[:1_000_000].decode("utf-8", "replace"))
+                w.setReadOnly(True)
+                w.setLineWrapMode(QPlainTextEdit.NoWrap)
+                w.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+            lay.addWidget(w, 1)
+            if len(data) > 1_000_000 and isinstance(w, QPlainTextEdit):
+                lay.addWidget(label("Only the first part is shown.", "muted"))
+            row = QHBoxLayout()
+            row.addStretch()
+            row.addWidget(button("Close", "", d.accept))
+            lay.addLayout(row)
+            d.setLayout(lay)
+            d.exec()
+        self._bytes(it, show)
+
+    def _get(self):
+        it = self._it()
+        if it is None or it.data(0, DIR):
+            return self.news.setText("Choose a file first.")
+        to, _ = QFileDialog.getSaveFileName(self, "Save to this computer", it.data(0, PATH).rsplit("/", 1)[-1])
+        if not to:
+            return
+
+        def put(data, _):
             try:
                 with open(to, "wb") as f:
-                    f.write(base64.b64decode(r["data"]))
+                    f.write(data)
                 self.news.setText(f"Saved as {to}.")
             except OSError as e:
                 self.news.setText(f"Not saved: {e.strerror or e}")
-        self.win.ask("my_file", lambda r: (self.win.warn.hide(), got(r)), path=self.path.rstrip("/") + "/" + row["name"])
-
-    def _drop(self):
-        row = self._picked()
-        if not row:
-            return self.news.setText("Choose a file or folder first.")
-        from PySide6.QtWidgets import QMessageBox
-        what = f"the folder “{row['name']}” and everything in it" if row["dir"] else f"“{row['name']}”"
-        if QMessageBox.question(self, "Delete", f"Delete {what} from your folder on {self.win.where}? This cannot be undone.") \
-                != QMessageBox.Yes:
-            return
-        self.win.ask("drop_file", lambda r: (self.win.warn.hide(), self.news.setText(r["error"]) if r.get("error")
-                                             else (self.go(self.path), self.news.setText(f"Deleted {row['name']}."))),
-                     path=self.path.rstrip("/") + "/" + row["name"])
+        self._bytes(it, put)
 
     def _put(self):
         name, _ = QFileDialog.getOpenFileName(self, "Add a file from this computer")
         if not name:
             return
-        import base64
-        import os
         try:
             if os.path.getsize(name) > 10_000_000:
                 return self.news.setText("That file is larger than 10 MB.")
@@ -805,6 +970,53 @@ class MyFilesDialog(QDialog):
         except OSError as e:
             return self.news.setText(f"That file could not be read: {e.strerror or e}")
         self.news.setText("Sending…")
-        self.win.ask("put_file", lambda r: (self.win.warn.hide(), self.news.setText(r["error"]) if r.get("error")
-                                            else (self.go(self.path), self.news.setText(f"Added as {r.get('name', '')}."))),
-                     name=os.path.basename(name), data=data, path=self.path)
+        folder = self._folder()
+        self._ask("put_file", lambda r: self._show(folder, r.get("name", "")), name=os.path.basename(name), data=data, path=folder)
+
+    def _show(self, folder, name):
+        """Afterwards: the folder open, the new thing chosen."""
+        if (it := self._at(folder)) is not None:
+            it.setExpanded(True)
+        self.go(self.root, folder.rstrip("/") + "/" + name)
+
+    def _make(self):
+        folder = self._folder()
+        name, ok = QInputDialog.getText(self, "New folder", f"Its name, in {folder}:")
+        name = name.strip().strip("/")
+        if ok and name:
+            self._ask("make_folder", lambda r: self._show(folder, name), path=folder.rstrip("/") + "/" + name)
+
+    def _move(self):
+        it = self._it()
+        if it is None:
+            return
+        old = it.data(0, PATH)
+        new, ok = QInputDialog.getText(self, "Rename or move", "Change the name, or the folders before it:", QLineEdit.Normal, old)
+        new = new.strip()
+        if new and not new.startswith(("/", "~")):   # just a name: it stays in the same folder
+            new = old.rsplit("/", 1)[0] + "/" + new
+        if ok and new and new != old:
+            self._ask("move_file", lambda r: self.go(self.root, new), path=old, to=new)
+
+    def _drop(self):
+        it = self._it()
+        if it is None:
+            return
+        name, is_dir = it.data(0, PATH).rsplit("/", 1)[-1], it.data(0, DIR)
+        what = f"the folder “{name}” and everything in it" if is_dir else f"“{name}”"
+        text = f"Delete {what} from your folder on {self.win.where}? This cannot be undone." if self.guest else \
+            f"Put {what} in the trash on {self.win.where}?"
+        if QMessageBox.question(self, "Delete", text) == QMessageBox.Yes:
+            self._ask("drop_file", lambda r: self.go(self.root), path=it.data(0, PATH))
+
+    def _say(self):
+        if (it := self._it()) is not None:
+            self.win.input.insertPlainText(f"`{it.data(0, PATH)}` ")
+            self.news.setText("Written into your message.")
+
+    def _work(self):
+        folder = self._folder()
+
+        def said(r):
+            self.news.setText(f"This chat now works in {folder}.")
+        self._ask("set_chat", said, id=self.win.chat["id"], change={"folder": folder})

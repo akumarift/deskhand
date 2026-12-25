@@ -164,7 +164,7 @@ class Main(QWidget):
         head = QHBoxLayout()
         head.addWidget(self.title, 1)
         self.my_files = button("📁  My files", "folder", lambda: self._open_my_files(),
-                               "Your own folder on that machine: see what is there, save a file to this computer, add one from it.")
+                               "The files on that machine: look through the folders, open, find, add, rename and save files.")
         self.my_files.hide()
         head.addWidget(self.my_files)
         head.addWidget(self.folder)
@@ -821,8 +821,8 @@ class Main(QWidget):
             self.live_row = None
 
     def _open_my_files(self):
-        from .dialogs import MyFilesDialog
-        MyFilesDialog(self).exec()
+        from .dialogs import FilesDialog
+        FilesDialog(self, "" if self.guest else self.chat.get("folder", "")).exec()
 
     def _pick_folder(self):
         if not self.chat:
@@ -1040,7 +1040,8 @@ class Main(QWidget):
         self.mode.setEnabled(up and not self.aside)  # not while a model has this screen: it could click it
         self.composer.setVisible(up)
         self.folder.setVisible(up and not self.guest)
-        self.my_files.setVisible(up and bool(self.guest) and getattr(self, "has_box", False))
+        self.my_files.setText("📁  My files" if self.guest else "Files")
+        self.my_files.setVisible(up and (not self.guest or getattr(self, "has_box", False)))
         self.watch.setVisible(up and not self.guest)
         self.team.setEnabled(up and name == "idle")
         self.small.setVisible(up and not self.guest and not self.local)   # on the machine itself the step panel does this job

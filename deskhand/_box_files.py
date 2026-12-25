@@ -11,6 +11,49 @@ from tools import Files, ToolError  # noqa: E402  (the same file tools the owner
 HOME = "/home/me"
 
 
+def listing(f, path):
+    """What is in one folder: folders first, then by name."""
+    p, rows = f.path(path or "."), []
+    for e in sorted(os.scandir(p), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))[:2000]:
+        try:
+            st = e.stat(follow_symlinks=False)
+            rows.append({"name": e.name, "dir": e.is_dir(follow_symlinks=False), "size": st.st_size, "mtime": int(st.st_mtime)})
+        except OSError:
+            continue
+    return p, rows
+
+
+def inside(f, path):
+    """The thing itself (a link stays a link), in the folder it really is in, and only inside the person's own folder."""
+    raw = str(path).rstrip("/")
+    name = os.path.basename(raw)
+    p = f.path(os.path.dirname(raw) or ".") / name
+    if name in ("", ".", "..") or len(name.encode()) > 200 or str(p) == HOME or not str(p).startswith(HOME + "/"):
+        raise ToolError("Only things inside your own folder can be changed here, by their own name.")
+    return p
+
+
+def zipped(p, most):
+    """A folder as one .zip. Links are left out: they could lead anywhere."""
+    import io
+    import zipfile
+    out, total = io.BytesIO(), 0
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for at, folders, files in os.walk(p):
+            folders[:] = sorted(d for d in folders if not os.path.islink(os.path.join(at, d)))
+            for n in sorted(files):
+                q = os.path.join(at, n)
+                if os.path.islink(q) or not os.path.isfile(q):
+                    continue
+                total += os.path.getsize(q)
+                if total > 200_000_000 or out.tell() > most:
+                    raise ToolError("That folder is too large to fetch in one go (10 MB zipped at most). Fetch its parts.")
+                z.write(q, os.path.join(p.name, os.path.relpath(q, p)))
+    if out.tell() > most:
+        raise ToolError("That folder is too large to fetch in one go (10 MB zipped at most). Fetch its parts.")
+    return out.getvalue()
+
+
 def main():
     req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     f, op, a = Files(HOME, []), req.get("op"), req.get("args") or {}
@@ -35,18 +78,55 @@ def main():
             p, new, diff = f.plan(a["name"], a["args"])
             out = {"path": str(p), "new": new, "diff": diff}
         elif op == "tree":                       # one folder, for the person's own "My files" window
-            p = f.path(a.get("path") or ".")
-            rows = []
-            for e in sorted(os.scandir(p), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))[:2000]:
-                try:
-                    st = e.stat(follow_symlinks=False)
-                    rows.append({"name": e.name, "dir": e.is_dir(follow_symlinks=False), "size": st.st_size, "mtime": int(st.st_mtime)})
-                except OSError:
-                    continue
+            p, rows = listing(f, a.get("path"))
             out = {"path": str(p), "parent": str(p.parent) if str(p) != HOME else "", "rows": rows}
+        elif op == "trees":                      # the open folders of a file tree, all in one request
+            out = {"folders": {}}
+            for path in list(a["paths"])[:80]:
+                try:
+                    out["folders"][str(path)] = listing(f, str(path))[1]
+                except (OSError, ToolError):
+                    continue                     # (gone since)
+        elif op == "find":                       # files and folders by a part of their name
+            base, words = f.path(a.get("path") or "."), str(a["words"]).lower().split()
+            if not base.is_dir():
+                raise ToolError("There is no such folder.")
+            rows, seen = [], 0
+            for at, folders, files in os.walk(base):
+                folders[:] = sorted(d for d in folders if d not in (".git", "node_modules", "__pycache__", ".venv", ".next"))
+                here = os.path.relpath(at, base)
+                for n, is_dir in [(d, True) for d in folders] + [(n, False) for n in sorted(files)]:
+                    q, seen = n if here == "." else here + "/" + n, seen + 1
+                    if words and all(w in q.lower() for w in words):
+                        rows.append({"path": q, "dir": is_dir})
+                if len(rows) >= 200 or seen > 200_000:
+                    break
+            out = {"rows": rows[:200]}
+        elif op == "mkdir":
+            p = inside(f, a["path"])
+            if os.path.lexists(p):
+                raise ToolError("There is already something with that name.")
+            p.mkdir(parents=True)
+            out = {"result": "Made."}
+        elif op == "move":                       # rename, or put in another folder; never over something that is there
+            p, to = inside(f, a["path"]), inside(f, a["to"])
+            if not os.path.lexists(p):
+                raise ToolError("That is not there any more.")
+            if os.path.lexists(to):
+                raise ToolError("There is already something with that name.")
+            if str(to).startswith(str(p) + "/"):
+                raise ToolError("A folder cannot be put inside itself.")
+            if not to.parent.is_dir():
+                raise ToolError("There is no such folder to put it in.")
+            os.rename(p, to)
+            out = {"result": "Moved."}
         elif op == "get":                        # one file, to be saved on the person's own computer
             import base64
             p = f.path(a["path"])
+            if p.is_dir() and a.get("zip"):
+                data = zipped(p, int(a.get("most") or 10_000_000))
+                sys.stdout.write(json.dumps({"name": p.name + ".zip", "data": base64.b64encode(data).decode()}))
+                return
             if not p.is_file():
                 raise ToolError("That is not a file.")
             if p.stat().st_size > int(a.get("most") or 10_000_000):

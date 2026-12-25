@@ -94,6 +94,12 @@ QListWidget {{ background: transparent; border: none; outline: none; }}
 QDialog QListWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 4px; }}
 QDialog QListWidget::item {{ padding: 8px; border-radius: 6px; }}
 QDialog QListWidget::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
+QTreeWidget {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 4px; outline: none; }}
+QTreeWidget::item {{ padding: 5px 4px; }}
+QTreeWidget::item:hover:!selected {{ background: {RAISED}; }}
+QTreeWidget::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
+QHeaderView {{ background: {CARD}; }}
+QHeaderView::section {{ background: {CARD}; color: {MUTED}; border: none; border-bottom: 1px solid {LINE}; padding: 6px 4px; }}
 QDialog QPlainTextEdit {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
 QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 10px; background: {CARD}; }}
 QTabBar::tab {{ padding: 8px 14px; color: {MUTED}; background: transparent; }}
