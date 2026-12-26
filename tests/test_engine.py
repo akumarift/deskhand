@@ -884,3 +884,15 @@ def test_a_guest_cannot_keep_the_engine_busy_with_huge_structured_lines(chat):
         assert chat.ask("hello")["version"]                                            # the owner is served as before
     finally:
         chat.ask("remove_guest", name="zz-flood")
+
+
+def test_words_written_while_it_works_are_shown_waiting_and_then_read(chat):
+    script({"text": "Working on the first thing.", "wait": 1.5}, {"text": "And the second thing."})
+    chat.ask("send", id=chat.id, text="first"); chat.state("thinking")
+    chat.ask("send", id=chat.id, text="and also a second thing")
+    seen_ = chat.until(lambda e: e["ev"] == "queued")
+    assert seen_[-1]["chat"] == chat.id and seen_[-1]["text"] == "and also a second thing"
+    chat.state("idle")
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    assert [i["text"] for i in items if i["t"] == "user"] == ["first", "and also a second thing"]
+    assert items[-1]["text"] == "And the second thing."

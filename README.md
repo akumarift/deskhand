@@ -83,6 +83,8 @@ Only models that can see pictures can use the screen. The second menu lets a dif
 
 **Small panel.** "Small panel" shrinks Deskhand to a little window that stays on top of everything, with the live screen, what the model is doing and a Stop button, so you can do something else and keep half an eye on it. It also appears when you minimise Deskhand while a model is using the screen. It sits in the corner of the screen Deskhand is on; a panel never goes to a second monitor by itself. "Open Deskhand" or a double-click on the picture brings the window back.
 
+**While it works** you can go on writing. Your message waits above the message box and is read at the next step; press Stop first, and you get the words back.
+
 **Pictures.** Paste or drop a picture into the message box, or use the "Picture" button, to send it with your message to a model that can see.
 
 If clicks land in the wrong place, open Models and change "Click positions". The same place lets you rename a model, say whether it can see pictures, and hide one from the menus (for example an image generator that a server lists as a model).

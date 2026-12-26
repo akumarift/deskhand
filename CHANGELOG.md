@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.2
+- A message you send while a model works is shown right away, above the message box, until the model reads it at its next step. Before, it seemed to vanish.
+- If the work ends or you press Stop before such a message was read, its words go back into the message box.
+
 ## 0.12.1
 - The message area is half as high: the buttons that stood in a column beside the message box are now in the row with the menus, or in a second row when the window is narrow. The conversation gets the room.
 - An empty chat offers three things to start with. A click puts one into the message box, where you can change it before you send it.

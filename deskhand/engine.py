@@ -575,6 +575,7 @@ class GuestSide:
                     return self.job.agent.answer("resume", text)
                 if self.job.agent._said.qsize() >= 5:       # words added while it works: a few wait, not thousands
                     raise ModelError("Several of your messages are already waiting. Let it answer first.")
+                self.tell({"ev": "queued", "chat": id, "text": text})
                 return self.job.agent.say(text)
             if len(c["items"]) > 3000:
                 raise ModelError("This chat has become very long. Start a new one.")
@@ -1173,6 +1174,8 @@ class Engine:
         else:
             if job.on_screen:
                 job.add({"t": "user", "text": text})
+            else:                                    # it becomes a part of the chat when it is read; until then the windows show it waiting
+                self.tell({"ev": "queued", "chat": job.chat["id"], "text": text})
             a.say(text)
 
     def _picked(self, id):

@@ -206,6 +206,9 @@ class Main(QWidget):
         self.blank_do = None
 
         self.warn = label("", "warn")
+        self.queued, self.sent_here = {}, {}         # chat -> messages it has not read yet; those written in this window
+        self.queue_note = label("", "muted")
+        self.queue_note.hide()
         self.warn.hide()
         self.status = label("", "muted")
         self.allow, self.skip = button("Allow", "allow", lambda: self._answer("allow")), button("Skip", "", lambda: self._answer("skip"))
@@ -287,6 +290,7 @@ class Main(QWidget):
         m.addWidget(self.scroll, 1)
         m.addWidget(self.blank, 1)
         m.addLayout(bar_row)
+        m.addWidget(self.queue_note)
         m.addWidget(self.composer)
         self.live = LiveView()
         self.live.hide()
@@ -372,6 +376,8 @@ class Main(QWidget):
             self.small.setChecked(False)
         self.here = self.hosting = False             # lending this computer is chosen anew for each connection
         self.link, self.chat, self.models, self.guest, self.states = None, {}, [], "", {}
+        self.queued, self.sent_here = {}, {}
+        self._show_queue()
         self.state = dict(IDLE)
         self._come_back()
         self._sync()
@@ -782,6 +788,7 @@ class Main(QWidget):
         self.show_blank("" if self.chat["items"] else "What shall we work on?")
         self._show_models()
         self._show_fill()
+        self._show_queue()
         self._on_state(self.states.get(self.chat["id"], IDLE))
         self.input.setFocus()
 
@@ -884,9 +891,14 @@ class Main(QWidget):
         self.input.clear()
 
         picture = self.attached if kind == "chat" else ""
+        mine = self.sent_here.setdefault(self.chat["id"], [])
+        if text:
+            mine.append(text)
 
         def sent(r):
             if r.get("error"):                  # give the words back rather than losing them
+                if text in mine:
+                    mine.remove(text)
                 typed = self.input.toPlainText()
                 self.input.setPlainText(text + ("\n" + typed if typed.strip() else ""))
                 self.input.moveCursor(QTextCursor.End)
@@ -894,6 +906,22 @@ class Main(QWidget):
                 self._attach(None)
         self.ask("send", lambda r: sent(r), id=self.chat["id"], text=text, kind=kind,
                  **({"picture": picture} if picture else {}), **({"where": "window", "os": HERE_OS} if self.here and not self.local else {}))
+
+    def _show_queue(self):
+        """The messages this chat has not read yet, above the message box."""
+        words = self.queued.get(self.chat.get("id")) or []
+        self.queue_note.setText("Waiting, it reads this at its next step:\n" + "\n".join("• " + clip(" ".join(w.split()), 160) for w in words))
+        self.queue_note.setVisible(bool(words))
+
+    def _unread(self, id_):
+        """It stopped before it read these: the window they were written in gives them back."""
+        left, here = self.queued.pop(id_, []), self.sent_here.pop(id_, [])
+        back = [w for w in left if w in here]
+        if back and id_ == self.chat.get("id"):
+            typed = self.input.toPlainText()
+            self.input.setPlainText("\n".join(back + ([typed] if typed.strip() else [])))
+            self.input.moveCursor(QTextCursor.End)
+        self._show_queue()
 
     def _answer(self, kind, chat=None):
         self.allow.hide()
@@ -907,6 +935,14 @@ class Main(QWidget):
         if ev == "item" and e["item"].get("t") == "step" and e["item"].get("status") == "waiting" \
                 and e.get("chat") == (self._screen_job() or {}).get("chat"):
             self.panel.thought.setText(clip(e["item"]["thought"], 280))
+        if ev == "queued":
+            self.queued.setdefault(e["chat"], []).append(e["text"])
+            self._show_queue()
+        elif ev == "item" and e["item"].get("t") == "user":
+            for kept in (self.queued, self.sent_here):
+                if e["item"]["text"] in kept.get(e["chat"], []):
+                    kept[e["chat"]].remove(e["item"]["text"])
+            self._show_queue()
         if ev == "item" and mine:
             self.show_blank("")
             self._put(e["i"], e["item"])
@@ -916,6 +952,7 @@ class Main(QWidget):
         elif ev == "state":
             if e["name"] == "idle":
                 self.states.pop(e["chat"], None)
+                self._unread(e["chat"])
             else:
                 self.states[e["chat"]] = e
             if mine:
