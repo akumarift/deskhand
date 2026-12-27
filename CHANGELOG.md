@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.4
+- Long jobs are faster: once a chat no longer fits, the model used to read nearly all of it again at every step, more than a minute each time with a large model. It now does that only once in a while.
+- In a long job the model no longer loses your request: the oldest steps are left out, the request itself always stays.
+
 ## 0.12.3
 - When a model works from a list of steps, a line above the message box says where it is: "Working on 2 of 5: Fix the login page", with a bar. A click shows the whole list.
 - Finished commands fold away under one line ("7 steps done"); a click shows them. What is running, what waits for your answer, and pictures always stay in sight.

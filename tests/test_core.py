@@ -545,10 +545,28 @@ def test_a_long_file_read_in_parts_stays_in_view():
     whole = lambda text, n: f"part{n} " + "x" * 9000 in text
     roomy = "".join(m["content"] for m in history(items, False, 60000))
     assert all(whole(roomy, n) for n in range(6))                              # with room, every part is still whole
-    middle = "".join(m["content"] for m in history(items, False, 30000))
+    middle = "".join(m["content"] for m in history(items, False, 22000))
     assert all(whole(middle, n) for n in range(1, 6)) and not whole(middle, 0) and "part0 " in middle   # then the oldest shrinks
     tight = "".join(m["content"] for m in history(items, False, 9000))
     assert whole(tight, 5) and whole(tight, 4) and "part0" not in tight and "left out" in tight
+
+
+def test_a_long_job_keeps_its_task_and_is_not_read_again_each_time():
+    import json
+    from deskhand.chat import history, tokens
+    items, mark, old, again = [{"t": "user", "text": "TASK: tidy the whole project"}], {}, "", 0
+    for n in range(400):
+        items.append({"t": "tool", "n": n, "name": "read_file", "args": {"path": f"f{n}.py"}, "status": "ok", "result": f"file {n} " + "x" * 2500})
+        h = history(items, True, 40000, mark=mark)
+        assert sum(tokens(m["content"]) + tokens(json.dumps(m.get("calls", ""))) for m in h) <= 41000
+        assert "TASK" in h[0]["content"] and f"file {n} " in h[-1]["content"]              # what it is for, and the newest result
+        calls = [c[0] for m in h for c in m.get("calls") or []]
+        assert calls == [m["call_id"] for m in h if m["role"] == "tool"]                   # every result behind its call
+        now = json.dumps(h)[:-1]
+        again += not now.startswith(old)
+        old = now
+    assert again < 40, again                       # what was sent before is nearly always sent again unchanged
+    assert history(items, True, 40000, mark=mark) == history(items, True, 40000, mark=dict(mark))
 
 
 @linux

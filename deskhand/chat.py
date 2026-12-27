@@ -73,51 +73,67 @@ def figures(r) -> dict:
     return out
 
 
-def history(items, native, budget, sees=True) -> list:
-    """Turn the saved chat into messages for the model, newest first until the room is used up."""
-    groups, used, tools_seen, pictures = [], 0, 0, 0
-    for it in reversed(items):
-        t = it["t"]
+def history(items, native, budget, sees=True, mark=None) -> list:
+    """Turn the saved chat into messages for the model. When it is too long, long results of old steps are shortened first, then the
+    oldest parts are left out; the newest request always stays.
+
+    `mark` remembers between the steps how far that went: {"short": items shortened, "start": items left out}. With it, nothing more is
+    cut until the chat is too long again, and then it is cut down to 65 % at once: a model remembers what it has read only up to the
+    first difference, and with a little cut off at every step it read the whole chat again each time."""
+    said = [i for i, it in enumerate(items) if it["t"] == "user"]
+    asked, tools = said[-1] if said else -1, [i for i, it in enumerate(items) if it["t"] == "tool"]
+    pictures = set([i for i in said if items[i].get("picture")][-3:]) if sees else set()     # older ones would crowd the room
+
+    def group(i, short):
+        it, t = items[i], items[i]["t"]
         if t == "user":
-            words = it["text"] if it.get("kind") != "screen" else f"[Job for the screen operator] {it['text']}"
-            g = [{"role": "user", "content": words}]
-            if it.get("picture") and pictures < 3 and sees:           # the newest few pictures; older ones would crowd the room
+            g = [{"role": "user", "content": it["text"] if it.get("kind") != "screen" else f"[Job for the screen operator] {it['text']}"}]
+            if i in pictures:
                 try:
                     g[0]["image"] = base64.b64decode(it["picture"], validate=True)
-                    pictures += 1
-                    used += 1500
                 except ValueError:
                     pass                                 # a damaged picture is left out; the words still count
-        elif t == "text":
-            g = [{"role": "assistant", "content": it["text"]}]
-        elif t == "tool" and it["status"] not in ("waiting", "running"):
-            tools_seen += 1
-            # The newest results in full, and older ones too while there is room: a model that reads a long
-            # file in parts must not lose the first part by the time it reaches the last.
-            limit = 16000 if tools_seen <= 3 or used < budget * 0.55 else 600
-            args = {k: (v if tools_seen <= 6 or used < budget * 0.55 or not isinstance(v, str) else v[:300])
-                    for k, v in it["args"].items()}
-            result = it["result"] if len(it["result"]) <= limit else it["result"][:limit] + "\n… (shortened)"
-            if native:
-                cid = f"call_{it['n']}"
-                g = [{"role": "assistant", "content": "", "calls": [(cid, it["name"], args)]},
-                     {"role": "tool", "name": it["name"], "call_id": cid, "content": result}]
-            else:
-                block = json.dumps({"tool": it["name"], **args}, ensure_ascii=False)
-                g = [{"role": "assistant", "content": f"```tool\n{block}\n```"},
-                     {"role": "user", "content": f"[Result of {it['name']}]\n{result}"}]
-        elif t == "note" and it.get("tell"):
-            g = [{"role": "assistant", "content": it["text"]}]
-        else:
-            continue
-        cost = sum(tokens(m["content"]) + tokens(json.dumps(m.get("calls", ""))) for m in g)
-        if used + cost > budget and groups:
-            groups.append([{"role": "user", "content": "(Earlier parts of this chat were left out to save room.)"}])
-            break
-        used += cost
-        groups.append(g)
+            return g
+        if t == "text" or t == "note" and it.get("tell"):
+            return [{"role": "assistant", "content": it["text"]}]
+        if t != "tool" or it["status"] in ("waiting", "running"):
+            return []
+        limit = 600 if short else 16000
+        args = {k: v[:300] if short and isinstance(v, str) else v for k, v in it["args"].items()}
+        result = it["result"] if len(it["result"]) <= limit else it["result"][:limit] + "\n… (shortened)"
+        if native:
+            cid = f"call_{it['n']}"
+            return [{"role": "assistant", "content": "", "calls": [(cid, it["name"], args)]},
+                    {"role": "tool", "name": it["name"], "call_id": cid, "content": result}]
+        block = json.dumps({"tool": it["name"], **args}, ensure_ascii=False)
+        return [{"role": "assistant", "content": f"```tool\n{block}\n```"},
+                {"role": "user", "content": f"[Result of {it['name']}]\n{result}"}]
+
+    def cost(g):
+        return sum(tokens(m["content"]) + tokens(json.dumps(m.get("calls", ""))) + (1500 if m.get("image") else 0) for m in g)
+
+    goal, mark = (budget, {}) if mark is None else (budget * 0.65, mark)
+    # The results of the newest three steps stay whole: a model that reads a long file in parts must not lose the first part too soon.
+    last = tools[-3] if len(tools) >= 3 else tools[0] if tools else len(items)
+    start, short = min(mark.get("start", 0), max(0, len(items) - 1)), min(mark.get("short", 0), last)
+    groups = [group(i, i < short) for i in range(len(items))]
+    costs = [cost(g) for g in groups]
+    stays = lambda i: i >= start or i == asked
+    used = sum(c for i, c in enumerate(costs) if stays(i))
+    if used > budget:
+        while used > goal and short < last:
+            i, short = short, short + 1
+            groups[i] = group(i, True)
+            n = cost(groups[i])
+            used, costs[i] = used - (costs[i] - n if stays(i) else 0), n
+        while used > goal and start < len(items) - 1:
+            used, start = used - (costs[start] if start != asked else 0), start + 1
+    mark.update(start=start, short=short)
+    groups = [g for i, g in enumerate(groups) if stays(i)]
+    if start:
+        groups.insert(0, [{"role": "user", "content": "(Earlier parts of this chat were left out to save room.)"}])
     out = []
-    for m in (m for g in reversed(groups) for m in g):
+    for m in (m for g in groups for m in g):
         last = out[-1] if out else None
         if last and last["role"] == m["role"] == "assistant" and not last.get("calls"):
             last["content"] = (last["content"] + "\n\n" + m["content"]).strip()
@@ -138,6 +154,7 @@ class ChatAgent(Control):
     def __init__(self, items, folder, client, screen_client, open_desktop, cfg, hooks, memory=None, guest="", helpers=None,
                  screen_os="", box=None, guest_images=None, guest_per_hour=12):
         super().__init__()
+        self.mark = {}                               # how much of a long chat the model no longer gets (see history)
         self.screen_os = screen_os          # set when use_screen works on another computer than this one
         self.items, self.client, self.screen_client = items, client, screen_client
         self.open_desktop, self.cfg, self.hooks = open_desktop, cfg, hooks
@@ -288,7 +305,7 @@ class ChatAgent(Control):
             ctx = self.client.model.context
             budget = max(1500, int(ctx * 0.72) - tokens(system) - (900 if native else 0))
             msgs = [{"role": "system", "content": system}] + history(self.items, native, budget,
-                                                                      self.client.model.vision is not False)
+                                                                      self.client.model.vision is not False, self.mark)
             cut = len(msgs) > 1 and msgs[1]["content"].startswith("(Earlier parts of this chat were left out")
             full = sum(tokens(m["content"]) + (1500 if m.get("image") else 0) for m in msgs) / max(1, ctx)
             self.hooks.context(min(1.0, full), cut)
