@@ -42,7 +42,8 @@ TOOLS = {
                      question=("string", "the complete question, with everything it needs to know")), ["model", "question"]),
     "forget": ("Delete one of your saved notes.", _p(number=("integer", "the number of the note")), ["number"]),
     "plan": ("Show the owner your plan for a job of several steps as a short list, and tick steps off as you go. "
-             "Call it before you start, with done 0, and again each time a step is finished.",
+             "Call it before you start, with done 0, and again each time a step is finished: the owner follows the work by it "
+             "(\"Working on 2 of 5: …\"), so name each step for what it achieves, not for a command.",
              {"steps": {"type": "array", "items": {"type": "string"}, "description": "the steps, a few words each; 2 to 8"},
               "done": {"type": "integer", "description": "how many of the steps are finished, counted from the first"}},
              ["steps"]),

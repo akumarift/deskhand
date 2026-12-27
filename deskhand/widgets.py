@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QBuffer, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QRegion, QTextDocument)
-from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .settings import data_dir
 
@@ -47,6 +47,12 @@ QMenu::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
 #output {{ background: {DEEP}; border-radius: 8px; padding: 8px; }}
 #mini {{ background: transparent; border: none; color: {MUTED}; padding: 2px 6px; font-size: 12px; }}
 #mini:hover {{ color: {COPPER}; }}
+#stepnow {{ background: transparent; border: none; color: {INK}; padding: 0; font-weight: 600; text-align: left; }}
+#stepnow:hover {{ color: {COPPER}; }}
+#bunch {{ background: transparent; border: 1px dashed {LINE}; border-radius: 8px; color: {MUTED}; padding: 6px 12px; text-align: left; }}
+#bunch:hover {{ color: {INK}; }}
+QProgressBar {{ background: {LINE}; border: none; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {COPPER}; border-radius: 2px; }}
 #folder {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 9px; color: {INK}; padding: 7px 12px; font-size: 13px; }}
 #idea {{ background: {CARD}; text-align: left; padding: 9px 14px; min-width: 420px; }}
 #folder:hover {{ border-color: {COPPER}; color: {COPPER}; }}
@@ -289,6 +295,50 @@ class Note(QWidget):
 
 
 WORDS = {"waiting": "Waiting for you", "running": "Working", "ok": "Done", "skipped": "Not done", "failed": "Failed"}
+
+
+def plan_steps(it):
+    """The steps on a plan card: [(words, done)]."""
+    return [(row[2:], row[0] == "☑") for row in it["label"].split("\n") if row[:2] in ("☑ ", "☐ ")]
+
+
+class Steps(QFrame):
+    """Above the message box: which step of its plan the model is at. A click shows the whole list."""
+    def __init__(self):
+        super().__init__()
+        self.open, self.rows = False, []
+        self.now, self.list = button("", "stepnow", self._flip, "Show or hide the whole list"), label("", "muted")
+        self.bar = QProgressBar(textVisible=False)
+        self.bar.setFixedHeight(4)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 2)
+        lay.setSpacing(6)
+        for w in (self.now, self.bar, self.list):
+            lay.addWidget(w)
+        self.hide()
+
+    def show_plan(self, items, busy):
+        at = max((i for i, it in enumerate(items) if it["t"] == "tool" and it.get("name") == "plan" and it["status"] == "ok"), default=-1)
+        user = max((i for i, it in enumerate(items) if it["t"] == "user"), default=-1)
+        self.rows = plan_steps(items[at]) if at >= 0 else []
+        n, done = len(self.rows), sum(d for _, d in self.rows)
+        on = n > 0 and (at > user or (busy and done < n))
+        self.setVisible(on)
+        if on:
+            self.head = (f"All {n} steps done" + (", finishing up" if busy else "") if done == n else
+                         f"{'Working on' if busy else 'Stopped at'} {done + 1} of {n}: {self.rows[done][0]}")
+            self.bar.setRange(0, n)
+            self.bar.setValue(done)
+            self.list.setText("\n".join(("☑ " if d else "▸ " if i == done else "☐ ") + clip(w, 160) for i, (w, d) in enumerate(self.rows)))
+            self._show()
+
+    def _flip(self):
+        self.open = not self.open
+        self._show()
+
+    def _show(self):
+        self.now.setText(clip(self.head, 110) + ("  ▴" if self.open else "  ▾"))
+        self.list.setVisible(self.open)
 
 
 class ToolCard(QFrame):

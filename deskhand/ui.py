@@ -15,7 +15,7 @@ from . import __version__, link, update
 HERE_OS = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
 from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
-from .widgets import (fit_window, night_palette, CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, button, clip,
+from .widgets import (fit_window, night_palette, CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, Steps, button, clip,
                       label,
                       picture64)
 
@@ -87,6 +87,7 @@ class Main(QWidget):
         self.link, self.where, self.local, self.attempt = None, "", False, 0
         self.settings, self.models, self.chat, self.state = {}, [], {}, {"name": "idle", "chat": "", "screen": False}
         self.rows, self.speaker, self.live_row, self.models_dialog, self.origin = [], "", None, None, (0, 0)
+        self.its, self.bunches, self.shown = [], {}, set()   # what the rows show; the folded runs of commands; those the owner opened
         self.since, self.aside, self.guest = 0.0, False, ""
         self.states, self.listed = {}, []           # what each chat is doing; the chats in the list
         self.panel, self.markers = Panel(), [Marker(), Marker()]
@@ -209,6 +210,7 @@ class Main(QWidget):
         self.queued, self.sent_here = {}, {}         # chat -> messages it has not read yet; those written in this window
         self.queue_note = label("", "muted")
         self.queue_note.hide()
+        self.steps = Steps()                         # the step of its plan it is working on
         self.warn.hide()
         self.status = label("", "muted")
         self.allow, self.skip = button("Allow", "allow", lambda: self._answer("allow")), button("Skip", "", lambda: self._answer("skip"))
@@ -289,6 +291,7 @@ class Main(QWidget):
         m.addWidget(self.warn)
         m.addWidget(self.scroll, 1)
         m.addWidget(self.blank, 1)
+        m.addWidget(self.steps)
         m.addLayout(bar_row)
         m.addWidget(self.queue_note)
         m.addWidget(self.composer)
@@ -785,6 +788,7 @@ class Main(QWidget):
         self.folder.setText("📁  " + clip(self.chat["folder"], 44))
         for i, it in enumerate(self.chat["items"]):
             self._put(i, it)
+        self._tuck()
         self.show_blank("" if self.chat["items"] else "What shall we work on?")
         self._show_models()
         self._show_fill()
@@ -798,9 +802,11 @@ class Main(QWidget):
             w = self.list.takeAt(0).widget()
             w.setParent(None)
             w.deleteLater()
-        self.rows, self.speaker = [], ""
+        self.rows, self.speaker, self.its, self.bunches, self.shown = [], "", [], {}, set()
+        self.steps.hide()
 
     def _put(self, i, it):
+        self.its[i:i + 1] = [it]
         if i < len(self.rows):
             w = self.rows[i]
             if hasattr(w, "refresh"):
@@ -946,6 +952,7 @@ class Main(QWidget):
         if ev == "item" and mine:
             self.show_blank("")
             self._put(e["i"], e["item"])
+            self._tuck()
         elif ev == "stream" and mine:
             self.tps = e.get("tps", 0)
             self._stream(e["text"], e["thought"])
@@ -1050,6 +1057,43 @@ class Main(QWidget):
             self.watch.setChecked(True)
         self._sync()
         self._tick()
+        self._tuck()
+
+    def _tuck(self):
+        """Finished commands and file steps fold away under one line; a click brings them back. The newest one stays in
+        sight while it works, and so does everything that waits for the owner, shows a picture or is the plan."""
+        busy, n, i, seen = self._mine(), len(self.its), 0, set()
+        def quiet(it):
+            return it["t"] == "tool" and it.get("name") != "plan" and not it.get("picture") and it["status"] not in ("waiting", "running")
+        while i < n:
+            if not quiet(self.its[i]):
+                self.rows[i].setVisible(True)
+                i += 1
+                continue
+            j = i
+            while j < n and quiet(self.its[j]):
+                j += 1
+            end = j - 1 if busy and j >= n - 1 else j
+            fold, on = end - i > 2, i in self.shown
+            for k in range(i, j):
+                self.rows[k].setVisible(not (fold and k < end) or on)
+            if fold:
+                seen.add(i)
+                if i not in self.bunches:
+                    b = self.bunches[i] = button("", "bunch", lambda i=i: self._bunch(i), "Show or hide these commands")
+                    self.list.insertWidget(self.list.indexOf(self.rows[i]), b)
+                bad = sum(it["status"] == "failed" for it in self.its[i:end])
+                self.bunches[i].setText(f"{'▾' if on else '▸'} {end - i} steps done" + (f", {bad} did not work the first time" if bad else ""))
+            i = j
+        for i in set(self.bunches) - seen:
+            b = self.bunches.pop(i)
+            b.setParent(None)
+            b.deleteLater()
+        self.steps.show_plan(self.its, busy)
+
+    def _bunch(self, i):
+        self.shown ^= {i}
+        self._tuck()
 
     def _screen_job(self):
         """The state of the chat whose model is working on THIS computer's screen right now, or None. Not

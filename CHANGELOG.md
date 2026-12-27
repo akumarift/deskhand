@@ -1,5 +1,9 @@
 # Changes
 
+## 0.12.3
+- When a model works from a list of steps, a line above the message box says where it is: "Working on 2 of 5: Fix the login page", with a bar. A click shows the whole list.
+- Finished commands fold away under one line ("7 steps done"); a click shows them. What is running, what waits for your answer, and pictures always stay in sight.
+
 ## 0.12.2
 - A message you send while a model works is shown right away, above the message box, until the model reads it at its next step. Before, it seemed to vanish.
 - If the work ends or you press Stop before such a message was read, its words go back into the message box.
