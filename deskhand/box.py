@@ -1,14 +1,14 @@
 """A computer of their own for each person the owner invites: a container (Podman, run without root) with a
 private folder, in which the model's file tools and commands work for that person.
 
-What is not in the container does not exist for them: the owner's files, other users, keys, Deskhand's settings,
+What is not in the container does not exist for them: the owner's files, other users, keys, Sparky's settings,
 other people's containers. The container has NO network of its own. Programs in it are pointed at a proxy
 that leads through a socket file to `Gate` here, which checks every destination: public addresses on the web
 ports pass, everything private, local or on the owner's own networks is refused. So `pip`, `apt`, `git` over
 https and web pages work, and the owner's network cannot be seen from inside.
 
 Limits are per person and enforced by the system (memory, processors, number of processes). Disk space is checked
-by Deskhand before each command, since nothing else can cap a folder without root.
+by Sparky before each command, since nothing else can cap a folder without root.
 
 Podman calls are plain command lines: nothing here needs a daemon, a socket or special rights."""
 import hashlib
@@ -608,7 +608,7 @@ class Box:
         if not mark:
             # No filter, no container: without it a program inside can make namespaces and mounts of its own.
             raise BoxError("People's containers cannot be started on this machine: its list of system calls that containers "
-                           f"may use ({SECCOMP}) is missing, and Deskhand builds its own stricter one from it.")
+                           f"may use ({SECCOMP}) is missing, and Sparky builds its own stricter one from it.")
         want = f"{image()}|{int(self.limits['memory'] * 1024 ** 3)}|{int(self.limits['cpus'] * PERIOD)}/{PERIOD}|{mark}"
         status, _, have = self._state().partition("|")
         # another version of the tools, other limits, or stuck half-way after a crash: made again (the files stay)

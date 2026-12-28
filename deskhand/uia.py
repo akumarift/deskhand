@@ -1,6 +1,6 @@
 """Windows: the controls of the window in front, through UI Automation. The same shape as elements.Controls.
 
-Runs in the Deskhand window on the Windows PC (see hands.py). UI Automation wants all its calls from one
+Runs in the Sparky window on the Windows PC (see hands.py). UI Automation wants all its calls from one
 thread, so there is one worker thread and everything is queued to it. Needs the `uiautomation` package; without
 it, or if anything here fails, there simply is no list and the model works from the picture as before."""
 import queue
@@ -80,7 +80,7 @@ class Uia:
 
     @staticmethod
     def _ours(w):
-        """One of Deskhand's own windows: by its process, not its title (a folder window called Deskhand is not)."""
+        """One of Sparky's own windows: by its process, not its title (a folder window called Sparky is not)."""
         import os
         try:
             return w.ProcessId == os.getpid()

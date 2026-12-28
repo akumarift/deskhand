@@ -154,13 +154,13 @@ class Controls:
                     pass
 
     def _windows(self):
-        """The open windows, lowest first. Deskhand's own windows are left out; if one of them is in front
+        """The open windows, lowest first. Sparky's own windows are left out; if one of them is in front
         (the owner just pressed Allow), the program window under it counts as the one in front."""
         self._wins = self._wins or XWindows()
         wins = [w for w in self._wins.all() if w["title"]]
         wins = [w for w in wins if "deskhand" not in w["cls"].lower() and not w["title"].startswith("Desktop Icons")
                 and not (self.no_terminals and TERMINAL.search(w["cls"]))]
-        # the window that really has the keyboard is one that is not offered (Deskhand's own, a terminal):
+        # the window that really has the keyboard is one that is not offered (Sparky's own, a terminal):
         self.own_front = not any(w["active"] for w in wins)
         if wins and self.own_front:
             wins[-1]["active"] = True
@@ -191,7 +191,7 @@ class Controls:
                 "others": [w["title"] for w in wins if not w["active"]], "win": (front or {}).get("id", 0)}
 
     def refocus(self):
-        """Before typing: if one of Deskhand's own windows has the keyboard, give it back to the program."""
+        """Before typing: if one of Sparky's own windows has the keyboard, give it back to the program."""
         try:
             wins = self._windows()
         except Exception:

@@ -1,5 +1,5 @@
 # Pushing a tag like v0.4.1 tests the code, builds the zip, signs it and publishes the release.
-# Every installed Deskhand then offers the update, and installs it only if the signature is right.
+# Every installed copy then offers the update, and installs it only if the signature is right.
 name: Release
 on:
   push:
@@ -19,6 +19,6 @@ jobs:
       - run: python tools/make_release.py "$GITHUB_REF_NAME"
         env:
           DESKHAND_SIGNING_KEY: ${{ secrets.DESKHAND_SIGNING_KEY }}
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Deskhand ${GITHUB_REF_NAME#v}" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Sparky ${GITHUB_REF_NAME#v}" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

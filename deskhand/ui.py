@@ -6,16 +6,19 @@ import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QTextCursor
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QProgressBar, QHBoxLayout, QInputDialog, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QProgressBar, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QScrollArea, QSizePolicy, QSplitter, QSystemTrayIcon,
                                QVBoxLayout,
                                QWidget)
 
 from . import __version__, link, update
+DOING = {"run_command": "running a command", "write_file": "writing a file", "edit_file": "changing a file", "read_file": "reading a file",
+         "search": "searching", "list_files": "looking in a folder", "read_web": "reading a web page", "web_search": "searching the web",
+         "use_screen": "using the screen", "ask_model": "asking another model", "make_image": "making a picture"}
 HERE_OS = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux")
-from .dialogs import MachineDialog, ModelsDialog, SettingsDialog
+from .dialogs import MachineDialog, ModelsDialog, SettingsDialog, TypeDialog
 from .settings import ASK_ALL, ASK_COMMANDS, ASK_NEVER, ViewerSettings, menu_models
-from .widgets import (fit_window, night_palette, CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, arrows, Input, LiveView, Marker, Panel, Prose, Steps, button, clip,
+from .widgets import (fit_window, night_palette, CARDS, ON_LINUX, STYLE, MiniWatch, app_icon, app_picture, deeds, arrows, Input, LiveView, Marker, Panel, Prose, Steps, button, clip,
                       label,
                       picture64)
 
@@ -26,7 +29,7 @@ TIPS = ["Files are changed, commands run and clicks made only after you allow ea
         "Files in the working folder and clicks go ahead without asking. Commands still wait for you.",
         "Everything goes ahead at once, commands included."]
 BUSY = {"starting": "Starting", "looking": "Looking at the screen", "thinking": "Thinking", "acting": "Working",
-        "waiting": "Waiting for you", "paused": "Paused", "asking": "Has a question"}
+        "waiting": "Waiting for you", "paused": "Paused", "asking": "Has a question", "typing": "Needs you to type something"}
 
 
 IDEAS = ("Look at the files in this folder and tell me what is there.", "Write a small program, test it and show me that it works.",
@@ -90,12 +93,13 @@ class Main(QWidget):
         self.its, self.bunches, self.shown = [], {}, set()   # what the rows show; the folded runs of commands; those the owner opened
         self.since, self.aside, self.guest = 0.0, False, ""
         self.states, self.listed = {}, []           # what each chat is doing; the chats in the list
+        self.typing, self.typed_for = None, set()   # the box for a command that waits for something typed; those answered
         self.panel, self.markers = Panel(), [Marker(), Marker()]
         self.mini = MiniWatch()                      # the small on-top panel for watching another machine
         self.mini.stop.connect(lambda: self.ask("stop", id=self._screen_chat()))
         self.mini.back.connect(lambda: self.small.setChecked(False))
         self.setObjectName("main")
-        self.setWindowTitle(f"Deskhand {__version__}")
+        self.setWindowTitle(f"Sparky {__version__}")
         self.retries, self.opening = 0, ""           # automatic tries to get a lost connection back
         self.me, self.hosting, self.here, self.hands, self.hotkey = "", False, False, None, None   # work on THIS computer
         area = self.screen().availableGeometry()
@@ -136,10 +140,13 @@ class Main(QWidget):
         s = QVBoxLayout(side)
         s.setContentsMargins(12, 14, 12, 14)
         s.setSpacing(10)
-        brand, dot = QHBoxLayout(), QFrame(objectName="dot")
+        brand, mark = QHBoxLayout(), QLabel()
+        fine = app_picture(round(24 * max(1.0, self.devicePixelRatioF())))
+        fine.setDevicePixelRatio(max(1.0, self.devicePixelRatioF()))
+        mark.setPixmap(fine)
         brand.setSpacing(9)
-        brand.addWidget(dot, 0, Qt.AlignVCenter)
-        brand.addWidget(label("DESKHAND", "brand", False), 1)
+        brand.addWidget(mark, 0, Qt.AlignVCenter)
+        brand.addWidget(label("SPARKY", "brand", False), 1)
         s.addLayout(brand)
         s.addSpacing(6)
         s.addWidget(label("Machine", "muted"))
@@ -162,7 +169,7 @@ class Main(QWidget):
         self.watch = button("Watch screen", "", None)
         self.watch.setCheckable(True)
         self.watch.toggled.connect(self._watch)
-        self.small = button("Small panel", "", None, "Shrink Deskhand to a small window that stays on top, with the live "
+        self.small = button("Small panel", "", None, "Shrink Sparky to a small window that stays on top, with the live "
                             "screen and a Stop button. With two monitors it goes to the other one.")
         self.small.setCheckable(True)
         self.small.toggled.connect(self._small)
@@ -431,7 +438,7 @@ class Main(QWidget):
         from . import hands
         need = hands.missing()
         if need:
-            if not confirm(self, "To let a model work on this computer, Deskhand needs some small extra parts here "
+            if not confirm(self, "To let a model work on this computer, Sparky needs some small extra parts here "
                                  f"({' and '.join(need)}). They are downloaded from pypi.org, the usual source for "
                                  "Python packages. Install them now? It takes a minute.", "Install"):
                 return
@@ -463,7 +470,7 @@ class Main(QWidget):
                                 "into the Start menu. A command can do anything you could do in a terminal. Each one is "
                                 "shown in the panel first, and needs your Allow under \"Ask before every change\" and "
                                 "\"Ask before commands\". Commands that name your keys, saved passwords or your own "
-                                "browser profiles are refused; a model browses in a separate Deskhand profile.\n\n"
+                                "browser profiles are refused; a model browses in a separate Sparky profile.\n\n"
                                 "If you say No, they use only the mouse and keyboard here. To change the answer later, "
                                 "edit hand_commands in viewer.json.", "Allow commands")
             which = "hand_commands" if yes else "hand_commands_no"
@@ -480,7 +487,7 @@ class Main(QWidget):
             if self.link:
                 self.link.ask("hands_done", n=e["n"], **r)
         if not (self.here and self.where in self.cfg.hands and not self.guest):
-            return reply(ok=False, error="The owner has not allowed work on that computer's screen. In its Deskhand "
+            return reply(ok=False, error="The owner has not allowed work on that computer's screen. In its Sparky "
                                          "window, switch the screen button to \"this PC\".")
 
         def work():
@@ -515,6 +522,7 @@ class Main(QWidget):
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.settings["mode"])))
         self.states = {s["chat"]: s for s in r.get("states", []) if s["name"] != "idle"}
         self._chat_list(r["chats"])
+        self._have_typed()
         self.find_models()
         if r["busy"]:
             self.open_chat(r["state"]["chat"], then=lambda: self._on_state(r["state"]))
@@ -653,13 +661,13 @@ class Main(QWidget):
         """Another window or program changed "When to ask you". Say so, and let nothing become "Never ask" behind
         the back of the person at this window."""
         names = {self.mode.itemData(i): self.mode.itemText(i) for i in range(self.mode.count())}
-        self._warn(f"\"When to ask you\" was changed to \"{names.get(now, now)}\" from another Deskhand window or program "
+        self._warn(f"\"When to ask you\" was changed to \"{names.get(now, now)}\" from another Sparky window or program "
                    f"on {self.where}, not from this one.")
         if now != ASK_NEVER or self.guest or getattr(self, "_asking_never", False):
             return
         self._asking_never = True
         try:
-            ok = confirm(self, f"Another Deskhand window or program on {self.where} switched \"When to ask you\" to "
+            ok = confirm(self, f"Another Sparky window or program on {self.where} switched \"When to ask you\" to "
                          "\"Never ask\". From now on a model changes files, runs commands and clicks without asking "
                          "anyone first.\n\nKeep it that way?", "Keep \"Never ask\"")
         finally:
@@ -703,7 +711,7 @@ class Main(QWidget):
 
     def _update(self):
         info = self.new_version
-        text = (f"Deskhand {info['version']} is available. Install it now?\n\nThe window closes and opens again. "
+        text = (f"Sparky {info['version']} is available. Install it now?\n\nThe window closes and opens again. "
                 "Your machines are offered the same update when you connect to them.")
         if info["notes"].strip():
             text += "\n\nWhat is new:\n" + info["notes"].strip()[:800]
@@ -738,7 +746,7 @@ class Main(QWidget):
             self.chats.clear()
         for row, c in enumerate(chats):
             name = self.states.get(c["id"], IDLE)["name"]
-            mark = "" if name == "idle" else "? " if name in ("waiting", "asking") else "● "    # working / wants you
+            mark = "" if name == "idle" else "? " if name in ("waiting", "asking", "typing") else "● "    # working / wants you
             text = mark + clip(c["title"], 26 - len(mark))
             tip = c["title"] + ("" if name == "idle" else "\n" + ("Waiting for you" if mark == "? " else "Working"))
             if same:                             # only the marks changed: no rebuilding, no flicker, the selection stays
@@ -849,7 +857,7 @@ class Main(QWidget):
             if r.get("error"):
                 self._warn(r["error"])
 
-        def typed():                                 # a machine whose Deskhand is older than the folder list
+        def typed():                                 # a machine whose Sparky is older than the folder list
             text, ok = QInputDialog.getText(self, "Working folder", f"Folder on {self.where}:", QLineEdit.Normal,
                                             self.chat["folder"])
             if ok and text.strip():
@@ -929,6 +937,42 @@ class Main(QWidget):
             self.input.moveCursor(QTextCursor.End)
         self._show_queue()
 
+    def _have_typed(self):
+        """Show the box for a command that waits for something typed, one at a time, and take it away when it no longer does."""
+        waits = {s["chat"]: s["prompt"] for s in self.states.values() if s["name"] == "typing" and s.get("prompt")} \
+            if self.link and not self.guest else {}
+        box = self.typing
+        if box is not None:
+            if (waits.get(box.chat) or {}).get("n") == box.n:
+                return
+            self.typing = None                       # answered in another window, stopped, or given up
+            box.done_with = True
+            box.reject()
+        for chat, prompt in waits.items():
+            if (chat, prompt["n"]) in self.typed_for:
+                continue
+            title = next((c["title"] for c in self.listed if c["id"] == chat), "")
+            box = self.typing = TypeDialog(self, prompt, title)
+            box.chat = chat
+            box.finished.connect(lambda ok, box=box: self._typed(box, ok))
+            if self.isMinimized():
+                self.showNormal()
+            box.show()
+            box.raise_()
+            box.activateWindow()
+            QApplication.alert(box)                  # the taskbar flashes when another program is in front
+            return
+
+    def _typed(self, box, ok):
+        text = box.text.text()
+        box.text.clear()
+        if not box.done_with:
+            box.done_with, self.typing = True, None
+            self.typed_for.add((box.chat, box.n))
+            self.ask("typed", lambda r: r.get("error") and self._warn(r["error"]), id=box.chat, n=box.n, text=text if ok else None)
+        box.deleteLater()
+        QTimer.singleShot(0, self._have_typed)
+
     def _answer(self, kind, chat=None):
         self.allow.hide()
         self.skip.hide()
@@ -962,6 +1006,7 @@ class Main(QWidget):
                 self._unread(e["chat"])
             else:
                 self.states[e["chat"]] = e
+            self._have_typed()
             if mine:
                 self._on_state(e)
             else:
@@ -1016,7 +1061,11 @@ class Main(QWidget):
         elif ev == "error":
             self._warn(e["text"])
         elif ev == "lost":
-            # The engine restarts when Deskhand is updated on that machine, and networks hiccup: come back by itself.
+            if self.typing is not None:
+                self.typing.done_with = True
+                self.typing.reject()
+                self.typing = None
+            # The engine restarts when Sparky is updated on that machine, and networks hiccup: come back by itself.
             m = self.machine.currentData()
             quiet = not isinstance(m, dict) or bool(m.get("key") or m.get("invite"))     # no password to ask for again
             self._drop_link()
@@ -1038,13 +1087,15 @@ class Main(QWidget):
         if not text and not thought:
             self._drop_live()
             return
+        kind = "" if text else "thinking"
+        if self.live_row and self.live_row.objectName() != kind:
+            self._drop_live()
         if not self.live_row:
-            self.live_row = Prose()
+            self.live_row = Prose(who="" if text else "Thinking")
+            self.live_row.setObjectName(kind)
             self.list.insertWidget(self.list.count() - 1, self.live_row)
             self.show_blank("")
-        self.live_row.set(text)
-        self.live_row.who.setVisible(not text)
-        self.live_row.who.setText("Thinking: " + clip(thought[-400:], 400))
+        self.live_row.set(text or thought)
 
     def _on_state(self, s):
         if s["name"] != self.state["name"]:
@@ -1060,11 +1111,11 @@ class Main(QWidget):
         self._tuck()
 
     def _tuck(self):
-        """Finished commands and file steps fold away under one line; a click brings them back. The newest one stays in
-        sight while it works, and so does everything that waits for the owner, shows a picture or is the plan."""
+        """The model's words and thoughts are what the owner reads: commands and file steps fold away under one small line
+        that says what was done, and a click brings them back. What waits for the owner, a picture and the plan stay."""
         busy, n, i, seen = self._mine(), len(self.its), 0, set()
         def quiet(it):
-            return it["t"] == "tool" and it.get("name") != "plan" and not it.get("picture") and it["status"] not in ("waiting", "running")
+            return it["t"] == "tool" and it.get("name") != "plan" and not it.get("picture") and it["status"] != "waiting"
         while i < n:
             if not quiet(self.its[i]):
                 self.rows[i].setVisible(True)
@@ -1073,17 +1124,17 @@ class Main(QWidget):
             j = i
             while j < n and quiet(self.its[j]):
                 j += 1
-            end = j - 1 if busy and j >= n - 1 else j
-            fold, on = end - i > 2, i in self.shown
+            on, now = i in self.shown, [it for it in self.its[i:j] if it["status"] == "running"]
             for k in range(i, j):
-                self.rows[k].setVisible(not (fold and k < end) or on)
-            if fold:
-                seen.add(i)
-                if i not in self.bunches:
-                    b = self.bunches[i] = button("", "bunch", lambda i=i: self._bunch(i), "Show or hide these commands")
-                    self.list.insertWidget(self.list.indexOf(self.rows[i]), b)
-                bad = sum(it["status"] == "failed" for it in self.its[i:end])
-                self.bunches[i].setText(f"{'▾' if on else '▸'} {end - i} steps done" + (f", {bad} did not work the first time" if bad else ""))
+                self.rows[k].setVisible(on)
+            seen.add(i)
+            if i not in self.bunches:
+                b = self.bunches[i] = button("", "bunch", lambda i=i: self._bunch(i), "Show or hide these steps")
+                self.list.insertWidget(self.list.indexOf(self.rows[i]), b)
+            did = deeds([it for it in self.its[i:j] if it["status"] != "running"])
+            words = ", ".join(w for w in (did, DOING.get(now[-1].get("name"), "working on a step") + " now" if now else "") if w)
+            bad = sum(it["status"] == "failed" for it in self.its[i:j])
+            self.bunches[i].setText(f"{'▾' if on else '▸'} {words[0].upper()}{words[1:]}" + (f" ({bad} did not work)" if bad else ""))
             i = j
         for i in set(self.bunches) - seen:
             b = self.bunches.pop(i)
@@ -1144,12 +1195,13 @@ class Main(QWidget):
                             "\"Screen\" menu." if blind else
                             "Send this straight to the screen: the model works with mouse and keyboard until it is done.")
         self.go.setEnabled(up and (name == "idle" or mine))
-        busy = mine and name not in ("idle", "waiting", "paused", "asking")
+        busy = mine and name not in ("idle", "waiting", "paused", "asking", "typing")
         self.input.setPlaceholderText(
             "The owner of this machine has not shared a model with you yet." if up and not self.models and self.guest else
             "No models yet. Press Send to add one." if up and not self.models and self.model.count() else
             "Or say what to do instead" if mine and name == "waiting" else
             "Your answer" if mine and name == "asking" else
+            "Type it in the box that opened, not here" if mine and name == "typing" else
             "Add something while it works" if busy else "Write a message")
 
     def _tick(self):
@@ -1292,9 +1344,9 @@ class Main(QWidget):
                 return
             self.tray, self._tray_menu = QSystemTrayIcon(app_icon(), self), QMenu()
             self._tray_menu.addAction("Stop the model", lambda: self.ask("stop", id=self._screen_chat()))
-            self._tray_menu.addAction("Show Deskhand", lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+            self._tray_menu.addAction("Show Sparky", lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
             self.tray.setContextMenu(self._tray_menu)
-            self.tray.setToolTip("Deskhand: a model is working on this screen. Right-click to stop it.")
+            self.tray.setToolTip("Sparky: a model is working on this screen. Right-click to stop it.")
         self.tray.setVisible(on)
 
     def _screen(self):
@@ -1335,7 +1387,7 @@ class Main(QWidget):
     def closeEvent(self, e):
         if self.link and self._mine() and self.state["name"] not in ("paused", "asking"):
             if not confirm(self, "It is still working. If you close the window, it waits after the current step "
-                                   "until you open Deskhand again.", "Close"):
+                                   "until you open Sparky again.", "Close"):
                 e.ignore()
                 return
         if self.link:
@@ -1348,7 +1400,7 @@ class Main(QWidget):
 def confirm(win, text, yes):
     b = QMessageBox(win)
     b.setTextFormat(Qt.PlainText)
-    b.setWindowTitle("Deskhand")
+    b.setWindowTitle("Sparky")
     b.setText(text)
     ok = b.addButton(yes, QMessageBox.AcceptRole)
     b.addButton("Cancel", QMessageBox.RejectRole)
@@ -1361,15 +1413,15 @@ def main():
         # Wayland does not let a program place its own windows; X mode does, and works there too.
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
     if ON_LINUX and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-        print("Deskhand is a window, and this terminal has no screen to show it on (you are probably connected "
+        print("Sparky is a window, and this terminal has no screen to show it on (you are probably connected "
               "over SSH).\n\n"
-              "  - On your Windows PC: unpack the Deskhand zip, double-click start-windows.bat and add this machine.\n"
-              "  - Or sit at this machine and open Deskhand from its programs.\n\n"
+              "  - On your Windows PC: unpack the Sparky zip, double-click start-windows.bat and add this machine.\n"
+              "  - Or sit at this machine and open Sparky from its programs.\n\n"
               "Nothing else is needed here: the part that does the work starts by itself when a window connects.")
         return 1
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Deskhand")
+    app.setApplicationName("Sparky")
     app.setWindowIcon(app_icon())
     QGuiApplication.setDesktopFileName("deskhand")          # so the dock shows the running window under its own icon
     app.setStyle("Fusion")

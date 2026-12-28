@@ -27,7 +27,10 @@ TOOLS = {
                   _p(path=("string", "file to change"), old_text=("string", "text to replace"),
                      new_text=("string", "text to put there")), ["path", "old_text", "new_text"]),
     "run_command": ("Run a bash command in the working folder and read its output. End it with & to open a program.",
-                    _p(command=("string", "the command")), ["command"]),
+                    _p(command=("string", "the command"),
+                       asks=("boolean", "true only when the command stops to have something typed that the owner alone knows or "
+                                        "decides (a login code, a password): a box opens in their window and what they type goes "
+                                        "straight to the command, not to you")), ["command"]),
     "use_screen": ("Hand a job to the screen operator, who sees this computer's screen and uses its mouse and keyboard. "
                    "Use it for things that need a program's window or a website.",
                    _p(task=("string", "the complete job in words, with everything the operator needs to know")), ["task"]),
@@ -79,9 +82,11 @@ STARTUP = re.compile(r"(^|/)\.(bashrc|bash_profile|bash_login|bash_logout|bash_a
 SKIP = {".git", "node_modules", "__pycache__", ".venv", "venv", "target", "dist", "build"}
 
 
-def specs(names):
+def specs(names, typing=True):
+    """`typing`: a command may ask the owner for something. Not in a person's container: there it has no window to ask in."""
+    props = lambda n: {k: v for k, v in TOOLS[n][1].items() if typing or k != "asks"}
     return [{"type": "function", "function": {"name": n, "description": TOOLS[n][0], "parameters":
-             {"type": "object", "properties": TOOLS[n][1], "required": TOOLS[n][2]}}} for n in names]
+             {"type": "object", "properties": props(n), "required": TOOLS[n][2]}}} for n in names]
 
 
 def in_words(names) -> str:
@@ -150,6 +155,8 @@ def check(name, args) -> dict:
                 v = int(v)
             except (TypeError, ValueError, OverflowError):
                 raise ToolError(f'"{k}" must be a number.') from None
+        elif spec["type"] == "boolean":
+            v = v is True or str(v).strip().lower() in ("true", "1", "yes")
         elif not isinstance(v, str):
             v = json.dumps(v, ensure_ascii=False, indent=2)
         clean[k] = v

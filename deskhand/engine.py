@@ -323,7 +323,7 @@ class Job(Hooks):
         self.last_stream = now
         took = now - self.began
         tps = round((size - self.before) / 4 / took) if self.began and took > 1 else 0     # a running estimate
-        self.e.tell({"ev": "stream", "chat": self.chat["id"], "text": text, "thought": thought[-1500:], "tps": tps})
+        self.e.tell({"ev": "stream", "chat": self.chat["id"], "text": text, "thought": thought[-6000:], "tps": tps})
 
     def partial(self, thought):
         self.stream("", thought)
@@ -359,6 +359,11 @@ class Job(Hooks):
         elif name == "asking":
             self.add({"t": "text", "text": detail, "model": ""})
         self.e.set_state("idle" if final else name, detail, self)
+
+    def typing(self, what):
+        """A command waits for something the owner types: every window of theirs is told, and one of them answers."""
+        self.prompt = what
+        self.e.set_state("typing", "", self)
 
     def step(self, s):
         if s.action.name == "done":
@@ -680,7 +685,8 @@ class Engine:
     def set_state(self, name, detail, job):
         id_ = job.chat["id"]
         now = {"ev": "state", "name": name, "detail": detail, "chat": id_, "screen": job.on_screen,
-               "host": job.host.id if job.host is not None and job.on_screen else ""}
+               "host": job.host.id if job.host is not None and job.on_screen else "",
+               **({"prompt": job.prompt} if name == "typing" else {})}
         with self.lock:
             if name == "idle":
                 self.jobs.pop(id_, None)
@@ -789,8 +795,8 @@ class Engine:
         looser = "mode" in ok and order.index(ok["mode"]) > order.index(self.cfg.mode)
         looser = looser or (ok.get("commands") and not self.cfg.commands) or (ok.get("web_reading") and not self.cfg.web_reading)
         if looser and self.jobs:
-            # A model working on the screen could otherwise click its own leash off in a Deskhand window.
-            raise ModelError("While a model is working, Deskhand can only be told to ask more, not less. "
+            # A model working on the screen could otherwise click its own leash off in a Sparky window.
+            raise ModelError("While a model is working, Sparky can only be told to ask more, not less. "
                              "Stop the model or wait until it is done, then change this.")
         if "mode" in ok and ok["mode"] != self.cfg.mode:
             note(f"\"When to ask you\" changed from {self.cfg.mode} to {ok['mode']} by {who(v.conn)}")
@@ -1086,7 +1092,7 @@ class Engine:
         """Pass one request to the computer another window runs on, and give back its answer. For the task set
         that measures work on that computer (tools/bench). That window still decides: it refuses unless its
         owner switched "On: this PC" on there, and commands unless they allowed those."""
-        # Off unless switched on for a while by a file in Deskhand's own (protected) folder, which the task set
+        # Off unless switched on for a while by a file in Sparky's own (protected) folder, which the task set
         # writes when it starts: this way in asks nobody, shows no panel and knows no trading rule of its own.
         try:
             until = float((data_dir() / "relay.on").read_text().strip())
@@ -1190,6 +1196,15 @@ class Engine:
                 continue                             # no person reads a question that fast: a program, or a slipped click
             if (kind in ("allow", "skip") and name == "waiting") or (kind == "resume" and name in ("paused", "asking")):
                 job.agent.answer(kind)
+
+    def op_typed(self, v, id, n, text=None, **_):
+        """What the owner typed for a waiting command (None: they closed the box). Passed on, never stored or logged."""
+        if text is not None and (not isinstance(text, str) or len(text) > 4000 or re.search(r"[\x00-\x08\x0a-\x1f\x7f]", text)):
+            raise ModelError("That cannot be typed: one line of ordinary text only.")
+        job, now = self.jobs.get(id), self.states.get(id, {})
+        if job is None or now.get("name") != "typing" or now["prompt"]["n"] != n:
+            raise ModelError("That command is no longer waiting for this.")
+        job.agent.answer("typed", (n, text))
 
     def op_pause(self, v, id=None, **_):
         for job in self._picked(id):
@@ -1336,7 +1351,7 @@ class Engine:
                 return
         try:
             if fn is None:
-                raise ValueError(f"Unknown request {op}. Update Deskhand on both machines.")
+                raise ValueError(f"Unknown request {op}. Update Sparky on both machines.")
             out = {"re": rid, **(fn(v, **req) or {})}
         except Exception as e:
             out = {"re": rid, "error": (e.args[0] if isinstance(e, KeyError) and e.args else str(e)) or type(e).__name__}
@@ -1413,7 +1428,7 @@ def dial(start=True) -> socket.socket:
             time.sleep(0.1)
             if s := attempt():
                 return s
-    raise OSError("The Deskhand engine did not start. See ~/.local/share/deskhand/engine.log")
+    raise OSError("The Sparky engine did not start. See ~/.local/share/deskhand/engine.log")
 
 
 def run_engine():

@@ -1,7 +1,7 @@
 """Reads the controls of the window in front through the desktop's accessibility service (AT-SPI), and works them.
 
 Runs under the system's Python, which has the AT-SPI bindings, as a helper of the engine: one JSON request per
-line on stdin, one JSON answer per line on stdout. It imports nothing from Deskhand."""
+line on stdin, one JSON answer per line on stdout. It imports nothing from Sparky."""
 import json
 import sys
 import time

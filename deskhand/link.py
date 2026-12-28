@@ -72,7 +72,7 @@ class Link:
                     raise
                 except Exception as e:
                     try:
-                        self._on_event({"ev": "error", "text": f"Deskhand could not handle a message from the machine "
+                        self._on_event({"ev": "error", "text": f"Sparky could not handle a message from the machine "
                                                                f"({type(e).__name__}: {e}). If this repeats, update both sides."[:300]})
                     except Exception:
                         pass
@@ -110,7 +110,7 @@ def read_invite(text: str) -> dict:
             raise ValueError
         return m
     except (ValueError, KeyError, TypeError):
-        raise LinkError("That is not a Deskhand invitation. Copy all of it, from deskhand-invite: to the end.") from None
+        raise LinkError("That is not a Sparky invitation. Copy all of it, from deskhand-invite: to the end.") from None
 
 
 def write_invite(got: dict, host: str, port: int) -> str:
@@ -152,7 +152,7 @@ def _open_invited(m, on_event, owner) -> Link:
         raise LinkError(f"Could not connect to {m['host']}. {e}") from None
     if version != __version__:
         c.close()
-        raise LinkError(f"{m['host']} runs Deskhand {version or '?'} and this window is {__version__}. "
+        raise LinkError(f"{m['host']} runs Sparky {version or '?'} and this window is {__version__}. "
                         "Both must be the same version: update the older one.")
     return Link(chan.makefile("rb", 1 << 16), chan.sendall, c.close, on_event)
 
@@ -207,19 +207,19 @@ def open_ssh(m, on_event, owner) -> Link:
             if chan:
                 chan.close()
             if version is not None and _number(version) > _number(__version__):
-                # Never push an older Deskhand onto a machine that already has a newer one.
-                raise LinkError(f"{m['host']} runs Deskhand {version}, which is newer than this window ({__version__}). "
+                # Never push an older Sparky onto a machine that already has a newer one.
+                raise LinkError(f"{m['host']} runs Sparky {version}, which is newer than this window ({__version__}). "
                                 "Update this window first: use its Update button, or get the latest release.")
-            ask = (f"Deskhand is not on {m['host']} yet. Install it there now?\n\nIt goes into your own user folder "
+            ask = (f"Sparky is not on {m['host']} yet. Install it there now?\n\nIt goes into your own user folder "
                    "(~/.local/share/deskhand) and needs no administrator rights." if version is None else
-                   f"{m['host']} runs Deskhand {version}, this window is {__version__}. Update the machine?\n\n"
+                   f"{m['host']} runs Sparky {version}, this window is {__version__}. Update the machine?\n\n"
                    "Work in progress there will be stopped.")
             if not owner.install(ask):
-                raise LinkError("Not connected: Deskhand is missing or a different version there.")
-            owner.progress(f"Installing Deskhand on {m['host']}…")
+                raise LinkError("Not connected: Sparky is missing or a different version there.")
+            owner.progress(f"Installing Sparky on {m['host']}…")
             _install(c)
         else:
-            raise LinkError("Deskhand was installed there but does not start.")
+            raise LinkError("Sparky was installed there but does not start.")
     except LinkError:
         c.close()
         raise
@@ -234,7 +234,7 @@ def open_ssh(m, on_event, owner) -> Link:
 
 
 def _bridge(c, m):
-    """Start the far end. Returns (channel, version); version is None when Deskhand is not there."""
+    """Start the far end. Returns (channel, version); version is None when Sparky is not there."""
     chan = c.get_transport().open_session()
     script = f'if [ -x "{APP}/run" ]; then exec "{APP}/run" bridge; else echo DESKHAND-MISSING; fi'
     chan.exec_command("sh -c " + shlex.quote(script))
@@ -258,7 +258,7 @@ def _bridge(c, m):
     except TimeoutError:
         pass
     err = chan.recv_stderr(2000).decode("utf-8", "replace").strip() if chan.recv_stderr_ready() else ""
-    raise LinkError(f"Deskhand on {m['host']} did not start. {err[-400:]}")
+    raise LinkError(f"Sparky on {m['host']} did not start. {err[-400:]}")
 
 
 def _install(c):

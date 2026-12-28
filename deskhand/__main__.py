@@ -2,7 +2,7 @@ import sys
 
 HELP = """deskhand                 open the window
 deskhand engine          run only the part next to the models (starts by itself when needed)
-deskhand allow-wayland   let Deskhand use mouse and keyboard on a Wayland desktop (asks for your password)
+deskhand allow-wayland   let Sparky use mouse and keyboard on a Wayland desktop (asks for your password)
 deskhand quit            stop the engine"""
 
 
@@ -12,7 +12,7 @@ def main() -> int:
         from deskhand.ui import main as window
         return window()
     if sys.platform == "win32":
-        print("On Windows, Deskhand is the window only.")
+        print("On Windows, Sparky is the window only.")
         return 2
     if cmd == "engine":
         from deskhand.engine import run_engine

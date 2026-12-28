@@ -22,7 +22,7 @@ import requests
 
 from .box import public
 
-AGENT = "Mozilla/5.0 (X11; Linux) Deskhand/1 (+local assistant; reads one page at a person's request)"
+AGENT = "Mozilla/5.0 (X11; Linux) Sparky/1 (+local assistant; reads one page at a person's request)"
 MOST = 3_000_000                             # bytes of one page
 PART = 9000                                  # characters handed to the model at a time
 SKIP = {"script", "style", "noscript", "template", "svg", "iframe", "head"}

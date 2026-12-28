@@ -17,7 +17,7 @@ _KEYS = {"ctrl": "ctrl", "alt": "alt", "shift": "shift", "cmd": "cmd", "enter": 
 
 
 def missing() -> list:
-    """The packages this needs that are not installed in this copy of Deskhand."""
+    """The packages this needs that are not installed in this copy of Sparky."""
     out = []
     for name in ("mss", "pynput") + (("uiautomation",) if sys.platform == "win32" else ()):
         try:
@@ -32,7 +32,7 @@ BROWSERS = ("chrome", "msedge", "brave", "chromium", "vivaldi", "opera", "firefo
 
 def protected_here() -> list:
     """Places on this computer that no command from a model may name: keys, saved passwords, the owner's own
-    browser profiles (a model browses in Deskhand's separate profile), and Deskhand's own settings."""
+    browser profiles (a model browses in Sparky's separate profile), and Sparky's own settings."""
     import os
     from pathlib import Path
     from .settings import data_dir
@@ -55,17 +55,17 @@ def protected_here() -> list:
 
 
 def browser_folder():
-    """Deskhand's own browser profile on this computer: never the owner's."""
+    """Sparky's own browser profile on this computer: never the owner's."""
     from .settings import data_dir
     import os
     if sys.platform == "win32":                         # Local, not Roaming: a browser profile is big and must not roam
         from pathlib import Path
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "Deskhand" / "browser"
-    return data_dir().parent / "browser-for-deskhand"   # beside Deskhand's own folder, which is protected
+    return data_dir().parent / "browser-for-deskhand"   # beside Sparky's own folder, which is protected
 
 
 def command_refusal(command, places=None, home=None, own=None) -> str:
-    """Why a command from a model is not run here ("" = fine): it names a protected place or Deskhand's own
+    """Why a command from a model is not run here ("" = fine): it names a protected place or Sparky's own
     folder, reads saved passwords, hides what it runs, starts a browser on the owner's own profile, or hands a web
     address or page to the system to open. Words are compared without regard to case or the kind of slash.
 
@@ -90,11 +90,11 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
         if any(n and n in text for n in names):
             return (f"Not run: this command names {p}, which is protected on this computer. You may not read or "
                     "change it. Do not look for another way in. Say so if the task needs it.")
-    # Deskhand's own folder and files, however the path to them is spelled ($env:APPDATA\deskhand\viewer.json):
+    # Sparky's own folder and files, however the path to them is spelled ($env:APPDATA\deskhand\viewer.json):
     # who may work on this computer is written there. Its browser folder is the one exception.
     if re.search(r"(?<![\w.-])deskhand/(?!browser)", text.replace(flat(folder), "")) or \
             re.search(r"viewer\.json|engine\.json|memory\.json|slot-b\.key|signing\.key", text):
-        return "Not run: Deskhand's own folder and settings are protected on this computer."
+        return "Not run: Sparky's own folder and settings are protected on this computer."
     if re.search(r"-e(nc|ncodedcommand|c)\b|invoke-expression|\biex\b|cmdkey|vaultcmd|key=clear|consolehost_history|"
                  r"credentialmanager|get-storedcredential|dpapi|protecteddata", text):
         return ("Not run: commands that hide what they run, or that read saved passwords, are not run on this computer. "
@@ -104,7 +104,7 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
         # the folder has to be the profile the browser is started with, not merely somewhere in the command
         ours = re.search(r"(--user-data-dir=|-profile\s+)[\"']?" + re.escape(flat(folder)), text)
         if not ours or "--profile-directory" in text:
-            return ("Not run: a browser may only be started in Deskhand's own profile, never the owner's. Start it "
+            return ("Not run: a browser may only be started in Sparky's own profile, never the owner's. Start it "
                     f'with the profile folder {folder} (Chrome, Edge, Brave: the argument --user-data-dir="{folder}"; '
                     "Firefox: -profile and that folder).")
     # An address, a page or a document handed to "start" opens the owner's default browser, with their logins.
@@ -114,7 +114,7 @@ def command_refusal(command, places=None, home=None, own=None) -> str:
                      r"\b[\w-]+\.(com|org|net|io|co\.uk|uk|de|fr|app|dev|ai)\b(?!\.)", text)
     if "microsoft-edge:" in text or (opens and page and not browser):
         return ("Not run: this would open a web page in the owner's own browser. Open pages only in a browser started "
-                f'with Deskhand\'s own profile folder (--user-data-dir="{folder}").')
+                f'with Sparky\'s own profile folder (--user-data-dir="{folder}").')
     return ""
 
 
@@ -284,7 +284,7 @@ class Hands:
         self.mouse.position = (self.left + x, self.top + y)
 
     def _own_window_at(self, x, y) -> bool:
-        """Is the point on a window of Deskhand itself (its main window, a dialog, the panel)? Windows only."""
+        """Is the point on a window of Sparky itself (its main window, a dialog, the panel)? Windows only."""
         if sys.platform != "win32":
             return False
         try:
@@ -300,7 +300,7 @@ class Hands:
 
     def click(self, x, y, button="left", count=1):
         if self._own_window_at(x, y):
-            raise DesktopError("That is one of Deskhand's own windows. A model does not click there: its settings and "
+            raise DesktopError("That is one of Sparky's own windows. A model does not click there: its settings and "
                                "its Allow button are the owner's.")
         self.move(x, y)
         time.sleep(0.05)

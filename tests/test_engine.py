@@ -205,6 +205,32 @@ def test_notes_need_a_yes_and_reach_the_next_chat(chat):
     assert chat.ask("set_memory", notes=[])["notes"] == []
 
 
+def test_a_command_gets_a_code_typed_and_nobody_else_sees_it(chat, world):
+    chat.ask("settings", change={"mode": "ask_never"})
+    code = "86420975"
+    script({"text": "", "call": ["run_command", {"command": "read -p 'Enter the code: ' c; echo ${#c} signs; echo it was $c", "asks": True}]},
+           {"text": "Signed in."})
+    chat.ask("send", id=chat.id, text="sign in")
+    s = chat.state("typing")[-1]
+    assert s["prompt"]["question"] == "Enter the code:" and s["prompt"]["secret"] is False and "read -p" in s["prompt"]["command"]
+    late = Win()                                             # a window that connects now gets the question too
+    assert late.hello["states"][0]["prompt"]["n"] == s["prompt"]["n"]
+    n = s["prompt"]["n"]
+    assert "no longer waiting" in chat.ask("typed", id=chat.id, n=n + 1, text="x")["error"]
+    assert "one line" in chat.ask("typed", id=chat.id, n=n, text="a\nb")["error"]
+    assert "error" not in late.ask("typed", id=chat.id, n=n, text=code)
+    chat.state("idle")
+    assert "error" in chat.ask("typed", id=chat.id, n=n, text=code)
+    items = chat.ask("open_chat", id=chat.id)["chat"]["items"]
+    out = next(i for i in reversed(items) if i["t"] == "tool")["result"]
+    assert "8 signs" in out and "it was •••" in out
+    assert code not in json.dumps(seen()) and code not in json.dumps(items)
+    time.sleep(.5)
+    for f in world.rglob("*"):
+        if f.is_file() and not f.is_socket():
+            assert code.encode() not in f.read_bytes(), f
+
+
 # ---- guests --------------------------------------------------------------------------------
 
 class Raw:

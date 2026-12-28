@@ -1,4 +1,6 @@
-# Deskhand
+# Sparky
+
+(Called Deskhand until version 0.13. Folders and commands keep that name.)
 
 Chat with your own local models and let them work on the computer they run on: read and edit files, run commands, and use the mouse and keyboard while you watch.
 
@@ -11,6 +13,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - Chat with models that run on your own machine: Ollama, LM Studio, llama.cpp, or any server that speaks the same protocol. Nothing leaves your network unless you pick a model that runs elsewhere.
 - The model reads, searches and edits files in a working folder you choose (there is a folder browser), and shows every change as a diff. The "Files" button shows the files on that machine as a tree: look, find, add, save, rename, move, or put in the trash (protected places are left out). An existing file has to be read before it can be overwritten.
 - It runs terminal commands, with a time limit, a Stop that works, and your protected places kept out.
+- When a command needs a login code or a password, a box asks you for it. What you type goes to that command, not into the chat.
 - Several chats can work at the same time, and a "round table" lets two or more models discuss one question.
 - It reads public web pages as plain text when it needs to look something up (seconds, where a browser on the screen takes minutes), and searches if you give it a search service of your own.
 - Attach a picture to a message for models that can see.
@@ -21,7 +24,7 @@ Chat with your own local models and let them work on the computer they run on: r
 - The model can work the mouse and keyboard of the machine it runs on, or of the Windows PC you are sitting at ("On: this PC").
 - It works from a numbered list of the window's real buttons, fields and menus (accessibility on Linux, UI Automation on Windows) and takes a screenshot only when the list is not enough. That is both faster and more exact than clicking by picture alone.
 - It can read a page's text directly, including what is scrolled out of view, fill fields and set sliders through the list, and switch between windows.
-- You can watch the screen live in the window, or shrink Deskhand to a small panel with a Stop button. While a model works on the screen you are looking at, a panel shows each step before it happens.
+- You can watch the screen live in the window, or shrink Sparky to a small panel with a Stop button. While a model works on the screen you are looking at, a panel shows each step before it happens.
 
 **Staying in charge**
 - Three settings for when to ask you: before every change, before commands only, or never. While a model is working the setting can be made stricter but not looser.
@@ -54,14 +57,14 @@ Download and unpack the zip from the [latest release](https://github.com/akumari
 
     sh install.sh
 
-Then open Deskhand from your programs, or run `~/.local/bin/deskhand` in a terminal on that machine's own desktop. Over SSH there is no screen for the window: use the window on your own PC instead. Needs Python 3.10 or newer (`sudo apt install python3-venv` if it asks).
+Then open Sparky from your programs, or run `~/.local/bin/deskhand` in a terminal on that machine's own desktop. Over SSH there is no screen for the window: use the window on your own PC instead. Needs Python 3.10 or newer (`sudo apt install python3-venv` if it asks).
 On Debian and Ubuntu the window may also need `sudo apt install libxcb-cursor0`.
 
 **Windows**
 
-Download `Deskhand-<version>.zip` from the [latest release](https://github.com/akumarift/deskhand/releases/latest). Unpack the zip to a folder you keep and double-click `start-windows.bat`. The first start sets everything up and puts a shortcut on your desktop. Needs Python 3.10 or newer from python.org.
+Download `Sparky-<version>.zip` from the [latest release](https://github.com/akumarift/deskhand/releases/latest). Unpack the zip to a folder you keep and double-click `start-windows.bat`. The first start sets everything up and puts a shortcut on your desktop. Needs Python 3.10 or newer from python.org.
 
-Choose "Add a machine" and enter the address and user name you use for SSH. If Deskhand is not on that machine yet, the window offers to install it there. The machine needs an SSH server (`sudo apt install openssh-server`).
+Choose "Add a machine" and enter the address and user name you use for SSH. If Sparky is not on that machine yet, the window offers to install it there. The machine needs an SSH server (`sudo apt install openssh-server`).
 
 ## Models
 
@@ -77,11 +80,11 @@ Only models that can see pictures can use the screen. The second menu lets a dif
 
 **Watching.** "Watch screen" shows the machine's screen live next to the chat, with its mouse pointer and the name of the model that is using it. Double-click the picture to make it fill the window. Each answer shows how fast the model wrote it, in tokens per second.
 
-**Your own PC.** By default a model works on the screen of the machine it runs on. The button under "Use the screen" (shown when you are connected from another computer) switches to "On: this PC": then the model sees and controls the computer your Deskhand window is on, such as your Windows PC. You are asked once per machine before this is allowed. While a model works there, a small panel with Allow, Skip, Pause and Stop stays on top, and Ctrl+Shift+F12 stops it from anywhere. Terminal commands are not offered to the model in this mode, because they would run on the other machine. Screenshots of your PC go to the machine with the models. The window also asks, once and separately, whether models may run commands on that PC (PowerShell on Windows): with a yes they open programs, Settings pages and files directly instead of typing into the Start menu; each command is shown first and asks where your mode says so. Commands naming your keys, saved passwords or your own browser profiles are refused there, and a model browses in a separate Deskhand profile. Windows on a second monitor are left alone.
+**Your own PC.** By default a model works on the screen of the machine it runs on. The button under "Use the screen" (shown when you are connected from another computer) switches to "On: this PC": then the model sees and controls the computer your Sparky window is on, such as your Windows PC. You are asked once per machine before this is allowed. While a model works there, a small panel with Allow, Skip, Pause and Stop stays on top, and Ctrl+Shift+F12 stops it from anywhere. Terminal commands are not offered to the model in this mode, because they would run on the other machine. Screenshots of your PC go to the machine with the models. The window also asks, once and separately, whether models may run commands on that PC (PowerShell on Windows): with a yes they open programs, Settings pages and files directly instead of typing into the Start menu; each command is shown first and asks where your mode says so. Commands naming your keys, saved passwords or your own browser profiles are refused there, and a model browses in a separate Sparky profile. Windows on a second monitor are left alone.
 
-**Trading is read-only.** In a broker's, exchange's or wallet's program or page a model may look and read, but Deskhand refuses to press order or money controls, fill amounts, drag, or press keys other than arrows, Tab and Esc, in every permission mode. Add your own program's name under `trading` in engine.json if its window title is not recognised. Commands are covered by words: a command that plainly places, changes or cancels an order or sends money (a chain tool that sends, an order call run from the command line, a write to an exchange's order address) is refused in every mode, and running a program in what looks like a trading project, or a script that holds order calls, needs your Allow in every mode with a warning. Code that hides what it does gets past that, so give a bot keys that cannot trade while a model works on it.
+**Trading is read-only.** In a broker's, exchange's or wallet's program or page a model may look and read, but Sparky refuses to press order or money controls, fill amounts, drag, or press keys other than arrows, Tab and Esc, in every permission mode. Add your own program's name under `trading` in engine.json if its window title is not recognised. Commands are covered by words: a command that plainly places, changes or cancels an order or sends money (a chain tool that sends, an order call run from the command line, a write to an exchange's order address) is refused in every mode, and running a program in what looks like a trading project, or a script that holds order calls, needs your Allow in every mode with a warning. Code that hides what it does gets past that, so give a bot keys that cannot trade while a model works on it.
 
-**Small panel.** "Small panel" shrinks Deskhand to a little window that stays on top of everything, with the live screen, what the model is doing and a Stop button, so you can do something else and keep half an eye on it. It also appears when you minimise Deskhand while a model is using the screen. It sits in the corner of the screen Deskhand is on; a panel never goes to a second monitor by itself. "Open Deskhand" or a double-click on the picture brings the window back.
+**Small panel.** "Small panel" shrinks Sparky to a little window that stays on top of everything, with the live screen, what the model is doing and a Stop button, so you can do something else and keep half an eye on it. It also appears when you minimise Sparky while a model is using the screen. It sits in the corner of the screen Sparky is on; a panel never goes to a second monitor by itself. "Open Sparky" or a double-click on the picture brings the window back.
 
 **While it works** you can go on writing. Your message waits above the message box and is read at the next step; press Stop first, and you get the words back.
 
@@ -97,7 +100,7 @@ If clicks land in the wrong place, open Models and change "Click positions". The
 | Ask before commands | goes ahead | asks | goes ahead |
 | Never ask | goes ahead | goes ahead | goes ahead |
 
-- Keys a model types into a terminal window count as a command: with "Ask before commands" each one needs your Allow, with commands switched off they are refused, and text naming a protected place is not typed. Deskhand recognises the usual terminal programs by their window; an unusual one may not be recognised, so keep "Ask before every change" if that matters.
+- Keys a model types into a terminal window count as a command: with "Ask before commands" each one needs your Allow, with commands switched off they are refused, and text naming a protected place is not typed. Sparky recognises the usual terminal programs by their window; an unusual one may not be recognised, so keep "Ask before every change" if that matters.
 - Outside the working folder, reading and writing ask in the first two settings.
 - **Stop** ends the work at once: nothing further is clicked or typed, and a running command is ended with what it started. On the machine itself, Ctrl+Shift+F12 does the same (not on Wayland; on Windows not while a window run as administrator has the keyboard).
 - Text that was already in a window is yours. Select-all followed by typing or deleting, and putting text into a field that already holds some, in a note or document need your Allow in every setting, "Never ask" included, and the question shows what would go.
@@ -108,7 +111,7 @@ If clicks land in the wrong place, open Models and change "Click positions". The
 
 ## Protected files
 
-Settings has a list of protected files and folders. It lives in `engine.json` in Deskhand's folder (`~/.local/share/deskhand`) and starts with the usual places for keys and passwords (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.password-store`, the keyring) and for saved sign-ins (`~/.git-credentials`, `~/.netrc`, `~/.config/gh`, `~/.docker/config.json`, `~/.kube`, `~/.claude`, and a few more); add your own, one per line. Deskhand's own settings, which hold model keys, are always protected.
+Settings has a list of protected files and folders. It lives in `engine.json` in Sparky's folder (`~/.local/share/deskhand`) and starts with the usual places for keys and passwords (`~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.password-store`, the keyring) and for saved sign-ins (`~/.git-credentials`, `~/.netrc`, `~/.config/gh`, `~/.docker/config.json`, `~/.kube`, `~/.claude`, and a few more); add your own, one per line. Sparky's own settings, which hold model keys, are always protected.
 
 - The file tools refuse to read, list, search or change anything in a protected place, also through a link.
 - Commands: where bubblewrap works, a command runs in a box in which the protected places are empty. Where it does not (Ubuntu 24.04 blocks it by default), a command that names a protected place is refused. That stops mistakes, not a determined model. The same goes for the engine itself: a program started by a model's command is turned away when it tries to talk to the engine (to press Allow for itself, say), but it runs as your user, and a program that sets out to hide where it came from can get past that. For work you do not trust, use "Ask before every change" and read each command.
@@ -120,11 +123,11 @@ Settings has a list of protected files and folders. It lives in `engine.json` in
 - **Several chats at once.** Start a new chat while another is still working. The list marks chats that are working (●) or waiting for you (?). Only one chat at a time can use the screen.
 - **Round table.** The "Round table" button lets other models join a chat. They answer each other in turn, without tools, and you can write in between. Settings sets how many turns each model gets.
 - **Second opinions.** A working model can ask another model a question. If that model runs outside your network, you are asked first.
-- **Claude Code.** If the Claude Code command line is installed on the machine with the models, Settings can offer it as one more model. It runs at Anthropic under that machine's Claude login, so what you send it leaves your network. Inside Deskhand it has no tools of its own: it reads, edits and runs things only through Deskhand, with the same questions and protected places as every other model. Guests never get it.
+- **Claude Code.** If the Claude Code command line is installed on the machine with the models, Settings can offer it as one more model. It runs at Anthropic under that machine's Claude login, so what you send it leaves your network. Inside Sparky it has no tools of its own: it reads, edits and runs things only through Sparky, with the same questions and protected places as every other model. Guests never get it.
 
 ## Notes: what the models learn
 
-Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. That is how Deskhand gets better at working for you. The model itself is not changed.
+Models keep short notes between chats: what you prefer, what you corrected, and how things are done on your machine. That is how Sparky gets better at working for you. The model itself is not changed.
 
 - A note is kept only after you allowed it (except in "Never ask"). Models are told to save only what would still matter in a month, in another chat.
 - Each chat gets the notes that fit it: your preferences, and whatever matches what the chat is about. The rest stay out of the way.
@@ -140,9 +143,9 @@ Under each answer you see how fast the model wrote (tokens per second; a ~ marks
 
 The window looks for a new release when it starts and once a day, and shows an "Update" button when there is one. An update is installed only if it is signed with the project's release key. After the window has updated, each machine you connect to is offered the same version.
 
-## Sharing Deskhand
+## Sharing Sparky
 
-Anyone can install Deskhand; it then works with their own computer and their own models. There is no central server and nothing in the app points at your machine.
+Anyone can install Sparky; it then works with their own computer and their own models. There is no central server and nothing in the app points at your machine.
 
 ## People: accounts for friends and family
 
@@ -150,7 +153,7 @@ Settings → "People and what they may do…" lets you give others an account on
 
 1. Under Models, tick "Guests may chat with this model" for each model you want to share. Until you do, they see none.
 2. On the People page, type a name and press Invite. Send the invitation text to that person privately.
-3. They install Deskhand, choose "Add a machine" and paste the invitation.
+3. They install Sparky, choose "Add a machine" and paste the invitation.
 
 Each person has a row that shows whether they are connected, when they were last there, and how many chats and pictures they have. Per person you set:
 
@@ -163,7 +166,7 @@ There is a page to send along with the invitation: [docs/for-guests.md](docs/for
 
 What an account never gets: your files, commands on your machine, your screen, your settings, your chats and notes, other people's containers. Without a computer of their own the model has no tools in their chats except pictures, if you allowed those.
 
-- Each invitation is a key that can only start Deskhand's own connection on your machine: no terminal, no file transfer, no forwarding.
+- Each invitation is a key that can only start Sparky's own connection on your machine: no terminal, no file transfer, no forwarding.
 - Remove a person in the same place: they are disconnected and their container is removed at once. Their chats and files stay on your machine until you delete them.
 - Their chats and files are stored on your machine, where you could read them. Tell them.
 - Their computer must be able to reach your machine by SSH, for example in your home network or a VPN such as Tailscale.
@@ -188,15 +191,15 @@ It lets programs started by your user act as a mouse and keyboard. Typing also n
 
 ## Known problem
 
-If you switch the keyboard layout on the model machine while Deskhand is running, the model's typing can come out with wrong characters. Run `deskhand quit` there and connect again. (`tests/test_desktop.py` fails for this reason on two of its four layouts.)
+If you switch the keyboard layout on the model machine while Sparky is running, the model's typing can come out with wrong characters. Run `deskhand quit` there and connect again. (`tests/test_desktop.py` fails for this reason on two of its four layouts.)
 
 ## Tests
 
     python -m pip install pytest
     python -m pytest tests
 
-Use the Python of Deskhand's own environment (`venv/bin/python`, on Windows `venv\Scripts\python`). The engine tests use port 11434, so stop Ollama first. Most tests are for the machine with the models and are skipped on Windows.
+Use the Python of Sparky's own environment (`venv/bin/python`, on Windows `venv\Scripts\python`). The engine tests use port 11434, so stop Ollama first. Most tests are for the machine with the models and are skipped on Windows.
 
 ## Licence
 
-GPL-3.0. See [LICENSE](LICENSE). Deskhand comes with no warranty.
+GPL-3.0. See [LICENSE](LICENSE). Sparky comes with no warranty.

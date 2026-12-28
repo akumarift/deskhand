@@ -4,7 +4,7 @@ import re
 import sys
 
 from PySide6.QtCore import QBuffer, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QPolygonF, QRegion, QTextDocument)
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -31,7 +31,6 @@ QMenu::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
 #muted {{ color: {MUTED}; font-size: 13px; }}
 #who {{ color: {COPPER}; font-family: {MONO}; font-size: 12px; }}
 #brand {{ color: {INK}; font-size: 13px; font-weight: 800; letter-spacing: 4px; }}
-#dot {{ background: {COPPER}; border-radius: 5px; min-width: 10px; max-width: 10px; min-height: 10px; max-height: 10px; }}
 #bad {{ color: #FF8A6B; }}
 #warn {{ background: #3A1C14; color: #FFD9CC; border: 1px solid #6B2C1B; border-radius: 10px; padding: 8px 12px; }}
 #card {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 12px; }}
@@ -41,6 +40,7 @@ QMenu::item:selected {{ background: {COPPER}; color: {ON_COPPER}; }}
          border-top-right-radius: 12px; border-bottom-right-radius: 12px; }}
 #user QLabel {{ color: {INK}; font-size: 15px; }}
 #act {{ font-weight: 600; }}
+#thinking QLabel {{ color: #B9BEC4; }}
 #say {{ font-size: 15px; }}
 #code {{ background: {DEEP}; border: 1px solid {LINE}; border-radius: 10px; }}
 #code QLabel, #output {{ font-family: {MONO}; font-size: 12px; }}
@@ -512,7 +512,46 @@ class StepCard(QFrame):
         d.exec()
 
 
-CARDS = {"user": User, "note": Note, "tool": ToolCard, "step": StepCard}
+class Thought(Prose):
+    """What the model thought before it did something. A very long one is cut, with a button for the rest."""
+    LONG = 3000
+
+    def __init__(self, it):
+        super().__init__(who="Thinking")
+        self.setObjectName("thinking")
+        self.more = button("Show all of it", "mini", self._all)
+        self.refresh(it)
+
+    def refresh(self, it):
+        self.it, long = it, len(it["text"]) > self.LONG
+        self.set(it["text"][:self.LONG].rsplit(" ", 1)[0] + " …" if long else it["text"])
+        if long:
+            self.lay.addWidget(self.more, 0, Qt.AlignLeft)
+        self.more.setVisible(long)
+
+    def _all(self):
+        self.lay.removeWidget(self.more)
+        self.more.hide()
+        self.set(self.it["text"])
+
+
+def deeds(its) -> str:
+    """A run of finished steps in a few plain words: "ran 2 commands, changed a file"."""
+    kinds = (("ran", "a command", "commands", ("run_command",)), ("changed", "a file", "files", ("write_file", "edit_file", "delete_file")),
+             ("looked at", "a file or folder", "files and folders", ("read_file", "list_files", "search")),
+             ("looked on", "the web", "the web", ("read_web", "web_search")))
+    out, rest = [], len(its)
+    for verb, one, many, names in kinds:
+        n = sum(it.get("name") in names for it in its)
+        rest -= n
+        if n:
+            out.append(f"{verb} {one if n == 1 or one == many else f'{n} {many}'}")
+    if rest:
+        out.append("did one other step" if rest == 1 else f"did {rest} other steps")
+    return ", ".join(out)
+
+
+CARDS = {"thought": Thought, "user": User, "note": Note, "tool": ToolCard, "step": StepCard}
 
 
 def draw_pointer(p, x, y, who, scale=1.0):
@@ -624,26 +663,46 @@ class Marker(QWidget):
             p.drawText(QRectF(self.D // 2, self.D + 4, self.tag, 20), Qt.AlignCenter, self.who)
 
 
+def app_picture(side) -> QPixmap:
+    """Sparky's mark: a bolt on a dark tile. Drawn here, so there is no picture file to ship or lose."""
+    pix = QPixmap(side, side)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(side / 256, side / 256)
+    small = side <= 24                               # hardly any edge around it, and a thicker bolt: it stays readable
+    tile, dark = QPainterPath(), QLinearGradient(0, 0, 0, 256)
+    edge = 0 if small else 8
+    tile.addRoundedRect(QRectF(edge, edge, 256 - 2 * edge, 256 - 2 * edge), 56, 56)
+    dark.setColorAt(0, QColor("#23272C"))
+    dark.setColorAt(1, QColor("#0E1012"))
+    p.fillPath(tile, dark)
+    glow = QLinearGradient(0, 28, 0, 228)
+    glow.setColorAt(0, QColor("#FFD27A"))
+    glow.setColorAt(1, QColor("#F0852B"))
+    p.setPen(QPen(glow, 24 if small else 12, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(glow)
+    p.drawPolygon(QPolygonF([QPointF(150, 34), QPointF(70, 140), QPointF(118, 140), QPointF(98, 222), QPointF(188, 108),
+                             QPointF(136, 108)]))
+    p.end()
+    return pix
+
+
 def app_icon() -> QIcon:
-    """Deskhand's mark: a pointer on a dark tile. Drawn here, so there is no picture file to ship or lose."""
     icon = QIcon()
-    for side in (16, 24, 32, 48, 64, 128, 256):
-        pix = QPixmap(side, side)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        tile = QPainterPath()
-        tile.addRoundedRect(QRectF(0, 0, side, side), side * 0.22, side * 0.22)
-        p.fillPath(tile, QColor("#15181B"))
-        s = side / 64
-        p.setPen(QPen(QColor("white"), max(1.0, 2.2 * s)))
-        p.setBrush(QColor(MARK))
-        p.drawPolygon(QPolygonF([QPointF(20 * s, 12 * s), QPointF(20 * s, 48 * s), QPointF(29 * s, 39 * s),
-                                 QPointF(36 * s, 53 * s), QPointF(42 * s, 50 * s), QPointF(35 * s, 37 * s),
-                                 QPointF(47 * s, 37 * s)]))
-        p.end()
-        icon.addPixmap(pix)
+    for side in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(app_picture(side))
     return icon
+
+
+def save_ico(path):
+    """The mark as a Windows icon file, for the shortcut on the desktop."""
+    from PIL import Image
+    pics = []
+    for side in (256, 128, 64, 48, 32, 24, 16):
+        q = app_picture(side).toImage().convertToFormat(QImage.Format_RGBA8888)
+        pics.append(Image.frombytes("RGBA", (side, side), bytes(q.constBits()), "raw", "RGBA", q.bytesPerLine()))
+    pics[0].save(path, format="ICO", append_images=pics[1:], sizes=[p.size for p in pics])
 
 
 def picture64(image: QImage) -> str:
@@ -658,7 +717,7 @@ def picture64(image: QImage) -> str:
 
 def corner_screen(widget, on=None, other=False):
     """The screen a small panel should sit on: the one being worked on (`on`), else the one the widget is on.
-    Another monitor only when the owner chose that (`other`) and there is one: nothing of Deskhand's goes to a
+    Another monitor only when the owner chose that (`other`) and there is one: nothing of Sparky's goes to a
     second screen unasked."""
     home = on or widget.screen() or QGuiApplication.primaryScreen()
     if other:
@@ -737,7 +796,7 @@ class MiniWatch(QFrame):
         self.stop_btn = button("Stop", "stop", self.stop.emit)
         row = QHBoxLayout()
         row.addWidget(self.state, 1)
-        row.addWidget(button("Open Deskhand", "", self.back.emit))
+        row.addWidget(button("Open Sparky", "", self.back.emit))
         row.addWidget(self.stop_btn)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)

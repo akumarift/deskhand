@@ -41,6 +41,51 @@ def about(m):
     return ", ".join(bits)
 
 
+class TypeDialog(QDialog):
+    """A command stopped to have something typed: a login code, a password. What is typed here goes to that command only."""
+
+    def __init__(self, win, prompt, title=""):
+        super().__init__(win)
+        self.n, self.done_with = prompt["n"], False
+        self.setWindowTitle("Sparky needs you to type something")
+        self.setWindowModality(Qt.WindowModal)
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 20, 20, 16)
+        lay.setSpacing(10)
+        lines = str(prompt.get("question") or "").strip().splitlines() or ["The command is waiting for a line of text."]
+        if lines[:-1]:
+            lay.addWidget(label("\n".join(lines[:-1]), "muted"))
+        self.question = label(lines[-1], "big")
+        lay.addWidget(self.question)
+        self.text = line("", "Type it here, then Enter")
+        self.text.setMaxLength(4000)
+        secret = bool(prompt.get("secret"))
+        self.text.setEchoMode(QLineEdit.Password if secret else QLineEdit.Normal)
+        self.text.returnPressed.connect(self.accept)
+        lay.addWidget(self.text)
+        show = QCheckBox("Show what I type")
+        show.toggled.connect(lambda on: self.text.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+        show.setVisible(secret)
+        lay.addWidget(show)
+        lay.addWidget(label("It goes straight to the command below, not into the chat. Type a password only if you know why "
+                            "this command needs it.", "muted"))
+        self.command = QPlainTextEdit(str(prompt.get("command", "")))
+        self.command.setReadOnly(True)
+        self.command.setMaximumHeight(110)
+        self.command.setTabChangesFocus(True)
+        lay.addWidget(self.command)
+        foot = QHBoxLayout()
+        foot.addWidget(label(f"Chat: {title}" if title else "", "muted", wrap=False))
+        foot.addStretch()
+        no, ok = button("Stop the command", "", self.reject), button("Send", "go", self.accept)
+        for b in (no, ok):
+            b.setAutoDefault(False)                  # Enter in the line sends once, not twice
+            foot.addWidget(b)
+        lay.addLayout(foot)
+        self.text.setFocus()
+
+
 class ModelsDialog(QDialog):
     """The models of one machine: their options, and three ways to add more."""
 
@@ -344,7 +389,7 @@ class SettingsDialog(QDialog):
             form.addRow(self.claude)
             form.addRow("", label("It uses the Claude Code login of this machine and runs at Anthropic, not here: what a "
                                   "chat sends it leaves your network and counts against that Claude plan. It gets "
-                                  "no tools of its own; it works through Deskhand's tools and rules like any other "
+                                  "no tools of its own; it works through Sparky's tools and rules like any other "
                                   "model. Guests never get it.", "muted"))
         self.web = QCheckBox("Models may read public web pages")
         self.web.setChecked(bool(s.get("web_reading", True)))
@@ -356,12 +401,12 @@ class SettingsDialog(QDialog):
                                   "instead of the minutes a browser on the screen takes. Addresses on this machine and your "
                                   "own networks are never fetched. It asks first, except with \"Never ask\".", "muted"))
             form.addRow("Search service", self.search)
-            form.addRow("", label("Deskhand has no search engine built in. With the address of a search service of your own "
+            form.addRow("", label("Sparky has no search engine built in. With the address of a search service of your own "
                                   "(SearXNG or one that answers the same way) the model can search as well.", "muted"))
         self.images = line(s.get("image_server", ""), "For example http://127.0.0.1:1234. Empty: no pictures")
         self.guest_images = QCheckBox("Guests may have pictures made too")
         self.guest_images.setChecked(bool(s.get("guest_images")))
-        if "image_server" in s:                      # the machine's Deskhand knows about pictures
+        if "image_server" in s:                      # the machine's Sparky knows about pictures
             form.addRow(label("Pictures", "title"))
             form.addRow("Picture server", self.images)
             form.addRow("", label("An image model on this machine that answers like stable-diffusion.cpp's sd-server "
@@ -382,7 +427,7 @@ class SettingsDialog(QDialog):
             + ("Commands run in a box where these places are empty. " if s.get("fenced") else
                "A command that names one of them is refused, which stops mistakes but not a determined model. ")
             + "A model that uses the mouse and keyboard is told to leave them alone, but only your watching "
-            "and the Stop button enforce that. Deskhand's own settings are always protected.", "muted"))
+            "and the Stop button enforce that. Sparky's own settings are always protected.", "muted"))
         self.win, self.listed = win, notes or []
         self.notes = QPlainTextEdit(notes_text(self.listed))
         self.notes.setPlaceholderText("Nothing yet. The models add notes as they work for you; you can also write your own.")
@@ -467,7 +512,7 @@ class GuestsDialog(QDialog):
         self.box.setToolTip("A private container on this machine with a folder of their own. In it the model reads and "
                             "writes their files and runs commands for them. Nothing outside it exists for them.")
         self.internet = QCheckBox("Internet in it")
-        self.internet.setToolTip("Web pages, pip, npm, apt and git over https, through Deskhand, which refuses every "
+        self.internet.setToolTip("Web pages, pip, npm, apt and git over https, through Sparky, which refuses every "
                                  "address on your own network. What they do online comes from your connection.")
         self.memory, self.cpus, self.disk = spin(1, 16, 2, 1, " GB memory"), spin(1, 8, 2, 1, " processors"), spin(1, 500, 5, 1, " GB disk")
         self.boxes = label("", "muted")
@@ -511,7 +556,7 @@ class GuestsDialog(QDialog):
         lay.addLayout(row)
         lay.addWidget(self.out)
         lay.addWidget(label("Send the invitation privately: whoever has it can use this account until you switch it "
-                            "off or remove it. They paste it under \"Add a machine\" in their own Deskhand. Their "
+                            "off or remove it. They paste it under \"Add a machine\" in their own Sparky. Their "
                             "computer must be able to reach this machine by SSH.", "muted"))
         lay.addWidget(self.news)
         win.ask("guests", lambda r: self._fill(r))
@@ -553,7 +598,7 @@ class GuestsDialog(QDialog):
     def _picked(self):
         g = next((g for g in self.people if g["name"] == self._name()), None)
         for w in (self.on, self.images, self.per_hour, self.apply):
-            w.setEnabled(g is not None and "on" in g)        # an older Deskhand on that machine knows names only
+            w.setEnabled(g is not None and "on" in g)        # an older Sparky on that machine knows names only
         for w in (self.box, self.internet, self.memory, self.cpus, self.disk):
             w.setEnabled(g is not None and "box" in g and getattr(self, "can_box", False))
         if g is None:
@@ -771,7 +816,7 @@ class FilesDialog(QDialog):
             self.win.warn.hide()
             if r.get("error"):
                 old = "Unknown request" in r["error"] or r["error"].startswith("Guests cannot")
-                return self.news.setText("Deskhand on that machine is older and cannot do this yet. Update it there." if old else r["error"])
+                return self.news.setText("Sparky on that machine is older and cannot do this yet. Update it there." if old else r["error"])
             then(r)
         self.win.ask(op, lambda r: got(r), **a)
 

@@ -1,4 +1,4 @@
-"""Things Deskhand refuses whatever the model, the prompt or the permission mode says.
+"""Things Sparky refuses whatever the model, the prompt or the permission mode says.
 
 Trading: in a broker's, exchange's or wallet's program or page a model may look, move around and read. It may
 never place, change or cancel an order or move money. That is the owner's rule; it is enforced here, on the
@@ -6,7 +6,7 @@ action itself, and the owner is not asked (an Allow clicked in passing must not 
 
 The rule of thumb in a trading window: only what is known to be harmless is done. A control is pressed only if
 the window names it and the name is not an order or money word; a click by position only where it lands on such a
-control; no sliders, switches or tick boxes; no dragging; keys only for moving about. Anything Deskhand cannot
+control; no sliders, switches or tick boxes; no dragging; keys only for moving about. Anything Sparky cannot
 identify is refused, because a wrong guess here costs money.
 
 What this cannot do: recognise a trading page whose window title does not say so, or see through code that hides
@@ -97,13 +97,13 @@ def refuse(name, args, view, title=None, extra=(), seen=False) -> str:
             it = _at(items, args["x"], args["y"]) if items else None
             if it is None or it["kind"] == "text":
                 return no("A click by position is only done here where it lands on a control the window names, so that "
-                          "Deskhand knows what it presses. Use the listed controls, scroll, or the arrow keys.")
+                          "Sparky knows what it presses. Use the listed controls, scroll, or the arrow keys.")
         if it is None:
             return no("That control is not in the list.")
         # what the control is called AND what the model says it is pressing: either may give it away
         words = " ".join([it.get("name", ""), str(args.get("target", ""))])
         if nameless(it.get("name")):
-            return no("That control has no name (many buy and sell buttons are only an icon), so Deskhand cannot tell what it does.")
+            return no("That control has no name (many buy and sell buttons are only an icon), so Sparky cannot tell what it does.")
         if name == "fill" or it["kind"] == "field":
             if AMOUNT.search(words) or ORDER.search(words) or not SEARCH.search(it.get("name", "")):
                 return no("Only a search or symbol field is written in here; any other field may belong to an order.")
@@ -140,7 +140,7 @@ def refuse(name, args, view, title=None, extra=(), seen=False) -> str:
 # A command can trade without any window: one line of curl, a chain tool, the owner's own bot. Two answers.
 # Plainly an order or a payment: refused, in every mode, and nobody is asked. A program that might trade when it
 # runs (a trading project's folder, a script that holds order calls): the owner is asked in every mode, "Never ask"
-# included, with a warning. Deskhand reads words, not intentions: code that hides what it does gets past this, and
+# included, with a warning. Sparky reads words, not intentions: code that hides what it does gets past this, and
 # the README says so. For money that matters, give the bot keys that cannot trade while a model works on it.
 # Tuned after an independent review: a local chain or a test network is not money, a web shop's /orders on
 # localhost is not an exchange, and "bot", "swap" or "broker" in a folder's name do not make it a trading project.
@@ -183,7 +183,7 @@ PROJECT = re.compile(r"(^|[/\\_.\- ])(trading|trader|traders|trade[-_ ]?bot|arb[
 QUIET = re.compile(r"(^|[;&|\s])(pytest|python[\d.]*\s+-m\s+(pytest|unittest|py_compile|json\.tool|venv|pip)|pip[\d.]*|"
                    r"npm\s+(test|ci|install|i)\b|npx\s+(jest|vitest|eslint|tsc|prettier)|cargo\s+(test|check|build|fmt|clippy)|"
                    r"go\s+(test|vet|build|fmt)|forge\s+(test|build|fmt)|ruff|mypy|black|eslint|tsc)\b")
-NO_TRADE = ("Not run: this command would place, change or cancel an order, or move money ({what}). Deskhand never does "
+NO_TRADE = ("Not run: this command would place, change or cancel an order, or move money ({what}). Sparky never does "
             "that, in any mode; that part is the owner's. Reading prices, balances and history is fine, and so is "
             "writing or testing code that does not send anything. Do not look for another way: say what you left undone.")
 

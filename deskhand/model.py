@@ -188,7 +188,7 @@ class Client:
 
     def _stream_claude(self, messages, gone):
         """One answer from the Claude Code command line on this machine. It gets no tools of its own and
-        none of the owner's Claude Code settings: whatever it wants done goes through Deskhand's tools and rules."""
+        none of the owner's Claude Code settings: whatever it wants done goes through Sparky's tools and rules."""
         exe = shutil.which("claude")
         if not exe:
             raise ModelError("The Claude Code command line (claude) is not installed on this machine.")

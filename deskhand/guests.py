@@ -44,7 +44,7 @@ def _write(lines) -> None:
     f.parent.mkdir(mode=0o700, exist_ok=True)
     backup = f.with_name("authorized_keys.before-deskhand")
     if f.exists() and not backup.exists() and MARK not in f.read_text("utf-8", "replace"):
-        backup.write_bytes(f.read_bytes())          # the file as it was before Deskhand first touched it
+        backup.write_bytes(f.read_bytes())          # the file as it was before Sparky first touched it
         backup.chmod(0o600)
     tmp = f.with_name(f".authorized_keys.{os.getpid()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -60,7 +60,7 @@ def invite(name: str, run: Path) -> dict:
     from cryptography.hazmat.primitives import serialization as s
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", str(run)):
-        raise GuestError("Deskhand is installed in a folder with unusual characters, so guests cannot be invited.")
+        raise GuestError("Sparky is installed in a folder with unusual characters, so guests cannot be invited.")
     try:
         host_key = " ".join(Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().split()[:2])
     except OSError:

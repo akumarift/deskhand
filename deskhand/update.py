@@ -1,4 +1,4 @@
-"""Finds a newer Deskhand in the project's GitHub releases and installs it.
+"""Finds a newer Sparky in the project's GitHub releases and installs it.
 Nothing is installed unless it carries a valid signature made with the project's release key,
 so a tampered download, a fake server or a changed release file is refused."""
 import base64
@@ -35,7 +35,7 @@ def root() -> Path:
 def can_update() -> str:
     """"" when this copy can update itself, else the reason in words."""
     if not REPO or not PUBLIC_KEY:
-        return "This copy of Deskhand is not connected to a release page."
+        return "This copy of Sparky is not connected to a release page."
     if (root() / ".git").exists():
         return "This copy is a git checkout. Update it with: git pull"
     return ""
@@ -52,7 +52,7 @@ def _get(url, limit=MAX_BYTES) -> bytes:
         for chunk in r.iter_content(65536):
             data += chunk
             if len(data) > limit:
-                raise UpdateError("The download is larger than a Deskhand release can be.")
+                raise UpdateError("The download is larger than a Sparky release can be.")
         return data
 
 
@@ -67,7 +67,7 @@ def check():
         files = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
     except (requests.RequestException, UpdateError, ValueError, KeyError, TypeError):
         return None                                   # no network, no release yet: not worth a message
-    name = f"Deskhand-{version}.zip"
+    name = f"Deskhand-{version}.zip"                  # (the old name, for good: copies from before 0.13 look for it)
     if number(version) <= number(__version__) or name not in files or name + ".sig" not in files:
         return None
     return {"version": version, "notes": str(rel.get("body") or "")[:1500], "zip": files[name], "sig": files[name + ".sig"]}
@@ -79,7 +79,7 @@ def verify(data: bytes, sig: bytes, key: str = "") -> None:
     try:
         Ed25519PublicKey.from_public_bytes(base64.b64decode(key or PUBLIC_KEY)).verify(base64.b64decode(sig.strip()), data)
     except (InvalidSignature, ValueError, TypeError):
-        raise UpdateError("The download is not signed with Deskhand's release key, so it was not installed. "
+        raise UpdateError("The download is not signed with Sparky's release key, so it was not installed. "
                           "It may be damaged or not genuine.") from None
 
 
@@ -93,7 +93,7 @@ def unpack(data: bytes, version: str, to: Path) -> Path:
             if p.is_absolute() or ".." in p.parts or p.parts[:1] != ("deskhand",) or (i.external_attr >> 16) & 0o170000 == 0o120000:
                 raise UpdateError("The release contains a file that does not belong in it.")
             if total > 5 * MAX_BYTES:
-                raise UpdateError("The release unpacks to more than a Deskhand release can be.")
+                raise UpdateError("The release unpacks to more than a Sparky release can be.")
         z.extractall(to)
     src = to / "deskhand"
     found = re.search(r'__version__ = "([^"]+)"', (src / "deskhand" / "__init__.py").read_text("utf-8"))
@@ -104,7 +104,7 @@ def unpack(data: bytes, version: str, to: Path) -> Path:
 
 def needed(src: Path) -> list:
     """Packages the new version's own setup file asks for that this installation does not have yet (Windows).
-    The list is read from start-windows.bat, so there is one place that says what Deskhand needs."""
+    The list is read from start-windows.bat, so there is one place that says what Sparky needs."""
     try:
         line = next(l for l in (src / "start-windows.bat").read_text("utf-8", "replace").splitlines() if "pip install" in l)
     except (OSError, StopIteration):
@@ -149,10 +149,10 @@ def install(src: Path, progress=lambda text: None) -> None:
     shutil.copytree(src / "deskhand", new)
     try:
         (here / "deskhand").rename(old)
-    except OSError as e:                             # a file in use (a second Deskhand window, a virus scanner)
+    except OSError as e:                             # a file in use (a second Sparky window, a virus scanner)
         shutil.rmtree(new, ignore_errors=True)
-        raise UpdateError(f"Deskhand's own folder is in use, so nothing was changed ({e.strerror or e}). Close other "
-                          "Deskhand windows and try again.") from None
+        raise UpdateError(f"Sparky's own folder is in use, so nothing was changed ({e.strerror or e}). Close other "
+                          "Sparky windows and try again.") from None
     try:
         new.rename(here / "deskhand")
     except OSError:
@@ -169,7 +169,7 @@ def fetch_and_install(info, progress=lambda text: None) -> None:
     if why := can_update():
         raise UpdateError(why)
     try:
-        progress(f"Downloading Deskhand {info['version']}…")
+        progress(f"Downloading Sparky {info['version']}…")
         data, sig = _get(info["zip"]), _get(info["sig"], 4096)
     except requests.RequestException as e:
         raise UpdateError(f"The download did not work ({type(e).__name__}). Try again later.") from None

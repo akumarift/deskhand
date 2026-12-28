@@ -1,5 +1,12 @@
 # Changes
 
+## 0.13.0
+- Deskhand is now called Sparky, with a new logo. Your chats, settings, notes and connections stay as they are: the folders and the `deskhand` command keep their old name.
+- What the model thinks is now in the chat, and stays there. Its commands are folded under one small line that says what was done; click it to see them.
+- When a command needs something only you can type, such as a login code or a password, a box opens in the window with the question. What you type goes straight to that command: it is not put into the chat, not saved, and taken out of the output if the program repeats it. The box shows which command asks, hides passwords, and has a button that stops the command.
+- The time you take to answer does not count towards a command's two minutes. A box nobody answers closes after ten.
+- A command that failed because nobody could type an answer now tells the model how to ask you.
+
 ## 0.12.4
 - Long jobs are faster: once a chat no longer fits, the model used to read nearly all of it again at every step, more than a minute each time with a large model. It now does that only once in a while.
 - In a long job the model no longer loses your request: the oldest steps are left out, the request itself always stays.

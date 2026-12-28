@@ -1515,3 +1515,77 @@ def test_a_persons_commands_take_turns_in_the_order_asked():
         t.join(5)
     assert order == list(range(6))
     assert line.acquire(blocking=False) and not line.q
+
+
+# ---- a command that stops to have something typed ---------------------------------------------
+class Typist:
+    """Stands for the owner at the box: gives the next answer, remembers the questions."""
+    def __init__(self, *words): self.words, self.seen = list(words), []
+    def __call__(self, question, secret):
+        self.seen.append((question.rsplit("\n", 1)[-1], secret))
+        return self.words.pop(0) if self.words else None
+
+
+@linux
+def test_a_command_gets_what_the_owner_types():
+    never = lambda: False
+    o = Typist("24680", "s3cret pass")
+    out = shell.run("""python3 -c "
+import getpass
+c = input('Enter the code: ')
+p = getpass.getpass('Password: ')
+print('lengths', len(c), len(p)); print('you typed', c, 'and', p)" """, never, limit=20, ask=o)
+    assert o.seen == [("Enter the code:", False), ("Password:", True)]
+    assert "Exit code 0." in out and "lengths 5 11" in out
+    assert "24680" not in out and "s3cret" not in out and "•••" in out        # a program that repeats it gives nothing away
+
+
+@linux
+def test_bash_asks_and_a_wrong_answer_is_asked_again():
+    o = Typist("no", "yes")
+    out = shell.run("while read -p 'Go on? ' a; do [ \"$a\" = yes ] && break; echo again; done; echo end", lambda: False, limit=20, ask=o)
+    assert [q for q, _ in o.seen] == ["Go on?", "Go on?"] and out.endswith("end"), (o.seen, out)
+
+
+@linux
+def test_a_question_on_the_terminal_itself_is_seen_without_looking_into_the_program(monkeypatch):
+    monkeypatch.setattr(shell.Terminal, "_reads", lambda s, session: False)   # as with sudo, which runs as someone else
+    o = Typist("abcde")
+    out = shell.run("printf '[sudo] password for me: ' > /dev/tty; stty -echo < /dev/tty; read a < /dev/tty; echo got ${#a}", lambda: False, limit=20, ask=o)
+    assert o.seen == [("[sudo] password for me:", True)] and "got 5" in out
+
+
+@linux
+def test_closing_the_box_ends_the_command_and_waiting_does_not_count():
+    t = time.time(); out = shell.run("read a; echo went on", lambda: False, limit=20, ask=Typist())
+    assert "closed the box" in out and "went on" not in out and time.time() - t < 5
+    def slow(q, s): time.sleep(1.5); return "x"
+    assert "went on" in shell.run("read a; echo went on", lambda: False, limit=1, ask=slow)
+
+
+@linux
+def test_stop_while_the_box_is_open():
+    stop = []
+    def ask(q, s): stop.append(1); return None
+    assert "Stopped by the user" in shell.run("read a; echo went on", lambda: bool(stop), limit=20, ask=ask)
+
+
+@linux
+def test_a_command_that_asks_nothing_is_as_before():
+    o = Typist("x")
+    assert shell.run("echo a; sleep .6; printf b; sleep 1.5; echo; exit 3", lambda: False, limit=20, ask=o) == "Exit code 3.\na\nb" and not o.seen
+    t = time.time(); shell.run("sleep 30 & echo started", lambda: False, ask=o); assert time.time() - t < 3
+    assert shell.run("cat", lambda: False) == "Exit code 0.\n(no output)"               # without asks nothing waits
+
+
+@linux
+def test_a_command_that_wanted_an_answer_says_how_to_ask():
+    assert "asks set to true" in shell.run("python3 -c 'input()'", lambda: False)
+    assert "asks set to true" not in shell.run("ls /nowhere", lambda: False)
+
+
+def test_asks_is_a_yes_or_no_and_not_offered_in_a_container():
+    from deskhand.tools import check, specs
+    assert check("run_command", {"command": "x", "asks": "true"})["asks"] is True
+    assert check("run_command", {"command": "x", "asks": "false"})["asks"] is False
+    assert "asks" in str(specs(["run_command"])) and "asks" not in str(specs(["run_command"], typing=False))

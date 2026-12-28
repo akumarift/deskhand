@@ -104,7 +104,7 @@ class Settings(_Stored):
             self.save()
 
     def locked(self) -> list:
-        """The protected places as real paths. Deskhand's own folder is always one: it holds the model keys."""
+        """The protected places as real paths. Sparky's own folder is always one: it holds the model keys."""
         out = [data_dir().resolve()]
         for p in self.protected:
             if isinstance(p, str) and p.strip():
